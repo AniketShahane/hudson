@@ -50,8 +50,22 @@ object Boards {
 
     fun build(favorite: Favorite, feed: FeedSnapshot?, nowMs: Long, limit: Int = 5): Board {
         if (feed == null) return Board(favorite, emptyList(), BoardState.NO_DATA, null)
+        val departures = select(favorite, feed.arrivals, nowMs, limit)
+        val state = when {
+            nowMs - feed.fetchedAtMs > STALE_AFTER_MS -> BoardState.STALE
+            departures.isEmpty() -> BoardState.EMPTY
+            else -> BoardState.OK
+        }
+        return Board(favorite, departures, state, feed.fetchedAtMs)
+    }
+
+    /**
+     * The trains in [arrivals] that [favorite] wants, soonest first: its station, its direction and
+     * terminals, nothing that has already left. Shared by the live feed and PATH's timetable.
+     */
+    fun select(favorite: Favorite, arrivals: List<Arrival>, nowMs: Long, limit: Int = Int.MAX_VALUE): List<Departure> {
         val targets = favorite.targetStations.toSet()
-        val departures = feed.arrivals
+        return arrivals
             .asSequence()
             .filter { it.station == favorite.station }
             .filter { favorite.direction == null || it.direction == favorite.direction }
@@ -63,12 +77,6 @@ object Boards {
             .take(limit)
             .map { it.toDeparture() }
             .toList()
-        val state = when {
-            nowMs - feed.fetchedAtMs > STALE_AFTER_MS -> BoardState.STALE
-            departures.isEmpty() -> BoardState.EMPTY
-            else -> BoardState.OK
-        }
-        return Board(favorite, departures, state, feed.fetchedAtMs)
     }
 
     private fun Arrival.toDeparture(): Departure {
@@ -83,6 +91,8 @@ object Boards {
 object TimeText {
     private val clock12 = DateTimeFormatter.ofPattern("h:mm", Locale.US)
     private val clockAmPm = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+    private val hourAmPm = DateTimeFormatter.ofPattern("h a", Locale.US)
+    private val monthDay = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 
     /** "8:42" in the phone's zone. Absolute, so it is still right if the widget is not redrawn. */
     fun clock(atMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
@@ -91,6 +101,13 @@ object TimeText {
     /** "5:30 PM", for times that may be hours old, where morning and evening must not be confused. */
     fun clockAmPm(atMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
         clockAmPm.format(Instant.ofEpochMilli(atMs).atZone(zone))
+
+    /** "8 PM", for the hour headings in the list of later trains. */
+    fun hour(atMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        hourAmPm.format(Instant.ofEpochMilli(atMs).atZone(zone))
+
+    /** "Nov 14" */
+    fun day(date: java.time.LocalDate): String = monthDay.format(date)
 
     /** Whole minutes until [atMs], rounded down; 0 means due now. */
     fun minutes(atMs: Long, nowMs: Long): Long = ((atMs - nowMs).coerceAtLeast(0)) / 60_000

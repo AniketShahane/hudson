@@ -11,7 +11,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import app.hudson.data.feed.AlertsSnapshot
 import app.hudson.data.feed.FeedSnapshot
 import app.hudson.data.feed.PathAlerts
+import app.hudson.data.feed.PathTimetable
 import app.hudson.data.feed.RidePathFeed
+import app.hudson.data.feed.Timetable
 import app.hudson.domain.Favorite
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -118,6 +120,80 @@ class AlertsRepository(context: Context, @Volatile var source: FeedSource) {
     }
 }
 
+/** Where PATH's timetable zip comes from. Swapped for a fixed sample in tests. */
+fun interface BytesSource {
+    suspend fun fetch(): ByteArray
+}
+
+class HttpBytesSource(private val client: OkHttpClient, private val url: String = PathTimetable.URL) : BytesSource {
+    override suspend fun fetch(): ByteArray = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url).build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("PATH timetable answered ${response.code}")
+            if (response.body.contentLength() > MAX_BYTES) throw IOException("PATH timetable is unexpectedly large")
+            response.body.bytes()
+        }
+    }
+
+    private companion object {
+        const val MAX_BYTES = 20L * 1024 * 1024
+    }
+}
+
+/**
+ * PATH's published timetable, for the planned trains listed after the live ones. Downloaded by
+ * the phone (about 120 kB) at most once a week while it is current, once a day once it has run
+ * out (PATH posts the next one late), and never in the background: only when the app is open.
+ * Kept on disk in [Timetable]'s own small shape, so the zip is read once per download.
+ */
+class TimetableRepository(context: Context, @Volatile var source: BytesSource) {
+    private val file = File(context.filesDir, "timetable.json")
+    private val state = MutableStateFlow<Timetable?>(null)
+    val flow: StateFlow<Timetable?> = state
+
+    /** A failed download is not retried every time the app comes to the front. */
+    @Volatile private var lastTryMs = 0L
+
+    suspend fun cached(): Timetable? = state.value ?: withContext(Dispatchers.IO) {
+        if (!file.exists()) null
+        else runCatching { PathTimetable.decode(file.readText()) }.getOrNull()?.also { state.value = it }
+    }
+
+    /** Whether [have] (null: nothing yet) should be fetched again at [nowMs]. */
+    fun due(have: Timetable?, nowMs: Long): Boolean {
+        if (nowMs - lastTryMs < RETRY_MS) return false
+        if (have == null) return true
+        val age = nowMs - have.fetchedAtMs
+        val runningOut = !have.current(nowMs + 2 * DAY_MS)
+        return age > WEEK_MS || (runningOut && age > DAY_MS)
+    }
+
+    suspend fun refresh(nowMs: Long = System.currentTimeMillis()): Result<Timetable?> {
+        val have = cached()
+        if (!due(have, nowMs)) return Result.success(have)
+        lastTryMs = nowMs
+        return runCatching {
+            val zip = source.fetch()
+            val fresh = withContext(Dispatchers.Default) { PathTimetable.read(zip, nowMs) } // throws on a bad file, so it never replaces a good copy
+            // A download that has run out never replaces a copy that is still good.
+            val keep = if (have != null && have.current(nowMs) && !fresh.current(nowMs)) have.copy(fetchedAtMs = nowMs) else fresh
+            withContext(Dispatchers.IO) {
+                val tmp = File(file.parentFile, "timetable.tmp")
+                tmp.writeText(PathTimetable.encode(keep))
+                if (!tmp.renameTo(file)) file.writeText(tmp.readText())
+            }
+            state.value = keep
+            keep
+        }
+    }
+
+    private companion object {
+        const val DAY_MS = 24 * 3_600_000L
+        const val WEEK_MS = 7 * DAY_MS
+        const val RETRY_MS = 3_600_000L
+    }
+}
+
 data class Settings(
     val favorites: List<Favorite> = Favorite.defaults,
     /** Which favorite the app shows. Each widget keeps its own. */
@@ -175,13 +251,16 @@ object Graph {
         private set
     lateinit var alerts: AlertsRepository
         private set
+    lateinit var timetable: TimetableRepository
+        private set
 
-    fun init(context: Context, source: FeedSource? = null, alertSource: FeedSource? = null) {
+    fun init(context: Context, source: FeedSource? = null, alertSource: FeedSource? = null, timetableSource: BytesSource? = null) {
         if (::settings.isInitialized) return
         val app = context.applicationContext
         val client by lazy { HttpFeedSource.client() }
         settings = SettingsStore(app)
         feed = FeedRepository(app, source ?: HttpFeedSource(client))
         alerts = AlertsRepository(app, alertSource ?: HttpFeedSource(client, PathAlerts.URL))
+        timetable = TimetableRepository(app, timetableSource ?: HttpBytesSource(client))
     }
 }

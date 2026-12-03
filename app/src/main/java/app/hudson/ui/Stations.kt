@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -76,11 +78,15 @@ import app.hudson.core.Side
 import app.hudson.core.Station
 import app.hudson.data.Locator
 import app.hudson.data.feed.FeedSnapshot
+import app.hudson.data.feed.Timetable
 import app.hudson.domain.Alert
 import app.hudson.domain.Alerts
 import app.hudson.domain.Boards
 import app.hudson.domain.Departure
 import app.hudson.domain.Favorite
+import app.hudson.domain.LaterRow
+import app.hudson.domain.Lookahead
+import app.hudson.domain.TimetableState
 import app.hudson.domain.TimeText
 import kotlinx.coroutines.delay
 
@@ -398,7 +404,7 @@ private fun LineMap(feed: FeedSnapshot?, now: Long, onStation: (Station) -> Unit
 @Composable
 internal fun StationScreen(
     station: Station, feed: FeedSnapshot?, now: Long, alerts: List<Alert>, favorites: List<Favorite>,
-    onBack: () -> Unit, onAdd: (Direction) -> Unit,
+    onBack: () -> Unit, onAdd: (Direction) -> Unit, timetable: Timetable? = null,
 ) {
     val s = SwissTheme.colors
     Column(Modifier.fillMaxSize().background(s.paper).windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -443,7 +449,51 @@ internal fun StationScreen(
                     }
                 }
             }
+            LaterTrains(station, direction, trains, feed, timetable, now)
+        }
+        if (Lookahead.state(timetable, now) == TimetableState.EXPIRED) {
+            Text(Lookahead.expiredNote(timetable), style = Type.body.copy(fontSize = 14.sp), color = s.muted, modifier = Modifier.padding(start = 4.dp, top = 16.dp, end = 4.dp))
         }
         Text(TimeText.updated(feed?.fetchedAtMs).uppercase(), style = Type.label.copy(fontSize = 11.sp), color = s.muted, modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 16.dp))
+    }
+}
+
+/**
+ * PATH's timetable after the live trains, one tap at a time: "LATER TRAINS" opens the next few
+ * under their hour headings, "MORE" the next hours after that. Hidden when the timetable has no
+ * trains to add.
+ */
+@Composable
+private fun LaterTrains(station: Station, direction: Direction, live: List<Departure>, feed: FeedSnapshot?, timetable: Timetable?, now: Long) {
+    val s = SwissTheme.colors
+    val fresh = feed != null && now - feed.fetchedAtMs <= Boards.STALE_AFTER_MS
+    val planned = remember(station, direction, timetable, feed, now / 60_000) {
+        Lookahead.scheduled(Favorite("browse", station.code, direction.feedLabel), timetable, live, fresh, now)
+    }
+    var count by rememberSaveable(station, direction) { mutableIntStateOf(0) }
+    if (planned.isEmpty()) return
+    Column(Modifier.animateContentSize(Motion.resize)) {
+        if (count > 0) {
+            ScheduledHeading()
+            for (r in Lookahead.rows(planned.take(count), now)) {
+                when (r) {
+                    is LaterRow.Hour -> HourHeading(r.label)
+                    is LaterRow.Train -> PlannedRow(r.departure, now)
+                }
+            }
+        }
+        if (count < planned.size) {
+            Surface(
+                onClick = { count += if (count == 0) 6 else 12 },
+                shape = RoundedCornerShape(10.dp), color = Color.Transparent, contentColor = s.ink,
+                modifier = Modifier.padding(top = 4.dp).height(48.dp),
+            ) {
+                Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (count == 0) "LATER TRAINS" else "MORE", style = Type.label.copy(fontSize = 11.sp))
+                    Spacer(Modifier.width(6.dp))
+                    Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, modifier = Modifier.size(14.dp).rotate(90f))
+                }
+            }
+        }
     }
 }
