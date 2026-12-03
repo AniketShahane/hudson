@@ -7,11 +7,17 @@ affiliated with or endorsed by the Port Authority of New York and New Jersey.
 - **Stations**: all 13 stations as a list (next train each way) or on a live line map; optional
   "stations near you", which lists every station that could be the closest given how sure the
   phone is of its position, and says plainly when location is off, refused or unavailable.
+- **Later trains**: under the live trains, the list carries on from PATH's published timetable,
+  marked *Scheduled* and drawn more quietly (outlined line bar, lighter time), under hour headings
+  that stay pinned while you scroll; more appear as you scroll, into tomorrow morning. On a
+  station's board they sit behind *Later trains*. A planned train the live feed should already
+  show but does not is left out, and when PATH's timetable has run out the app says so.
 - **Alerts**: PATH's own alert feed, shown on the stations and lines each alert touches rather
   than on a screen of its own.
 - **Widget** and **lock-screen tracking**, as below.
 
-Data: `ridepath.json` (arrivals) and `alerts?agency=PATH&hours=24` (alerts) on www.panynj.gov.
+Data: `ridepath.json` (arrivals) and `alerts?agency=PATH&hours=24` (alerts) on www.panynj.gov, and
+PATH's GTFS timetable (`data/feed/PathTimetable.kt`, URL tracked by Mobility Database feed mdb-3696).
 Nothing runs in the background unless a widget is on the home screen or a train is being tracked.
 
 **Publishing on Google Play:** see [docs/play/PUBLISHING.md](docs/play/PUBLISHING.md) and
@@ -45,6 +51,7 @@ pages: per station, per direction (ToNY/ToNJ), each train's `secondsToArrival` r
   listed train leaves, plus on every tap.
 - Live Update: every ~45 s while running (no foreground service).
 - App: every 30 s while open.
+- Timetable: when the app opens, at most weekly; daily once the copy is within two days of running out.
 
 ## Lock screen on One UI 9
 

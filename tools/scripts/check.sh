@@ -39,5 +39,5 @@ JAVA_TOOL_OPTIONS= "$KOTLINC/bin/kotlinc" \
 TESTS=$(cd "$OUT" && find . -name '*Test.class' ! -name '*$*' | sed 's#^\./##; s/\.class$//; s#/#.#g' | sort | tr '\n' ' ')
 # Tests read the app's bundled files by relative path, so run them from the module.
 cd "$ROOT"
-JAVA_TOOL_OPTIONS= java -cp "$OUT:$CP:$KOTLINC/lib/kotlin-stdlib.jar" org.junit.runner.JUnitCore $TESTS 2>&1 \
+JAVA_TOOL_OPTIONS= java -cp "$OUT:$ROOT/src/test/resources:$CP:$KOTLINC/lib/kotlin-stdlib.jar" org.junit.runner.JUnitCore $TESTS 2>&1 \
   | grep -v "^\s*at org.junit\|^\s*at java.base\|^\s*at jdk.internal\|^$" | head -${LINES_MAX:-80}

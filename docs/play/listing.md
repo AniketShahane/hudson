@@ -79,6 +79,6 @@ Permissions the app requests, and why, in case the review asks:
 
 | Permission | Why |
 |---|---|
-| Internet, network state | Download PATH's train times and alerts |
+| Internet, network state | Download PATH's train times, alerts and timetable |
 | Notifications, promoted notifications | The lock-screen tracking card, only when the user starts it |
 | Approximate and precise location | "Find stations near me", only on request, only while the Stations screen is open. Both are requested so the user can pick; approximate is enough |

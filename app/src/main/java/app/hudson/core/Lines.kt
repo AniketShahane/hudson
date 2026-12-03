@@ -46,6 +46,9 @@ object Geo {
         Station.THIRTY_THIRD to (40.74912 to -73.98827),
     )
 
+    /** Where [station] is, as (latitude, longitude). */
+    fun position(station: Station): Pair<Double, Double> = at.getValue(station)
+
     /** Metres between a point and a station, along the ground. */
     fun metres(lat: Double, lon: Double, station: Station): Double {
         val (sLat, sLon) = at.getValue(station)

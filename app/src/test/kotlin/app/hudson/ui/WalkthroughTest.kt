@@ -80,10 +80,62 @@ object SampleAlerts : FeedSource {
     }
 }
 
+/**
+ * A GTFS zip in the shape PATH publishes, made around today: every line both ways every
+ * 10 minutes from 5 AM to 1 AM, three minutes between stations, running every day this month.
+ */
+object SampleTimetable : app.hudson.data.BytesSource {
+    override suspend fun fetch(): ByteArray {
+        val zone = ZoneId.of("America/New_York")
+        val today = java.time.LocalDate.now(zone)
+        fun ymd(d: java.time.LocalDate) = "%04d%02d%02d".format(d.year, d.monthValue, d.dayOfMonth)
+        val stops = StringBuilder("stop_id,stop_name,stop_lat,stop_lon\n")
+        app.hudson.core.Station.entries.forEach { st ->
+            val (lat, lon) = app.hudson.core.Geo.position(st)
+            stops.append("${st.code},${st.title},$lat,$lon\n")
+        }
+        val routes = StringBuilder("route_id,route_short_name,route_type,route_color\n")
+        val trips = StringBuilder("route_id,service_id,trip_id,trip_headsign\n")
+        val times = StringBuilder("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n")
+        app.hudson.core.Line.entries.forEachIndexed { k, line ->
+            routes.append("${line.code},${line.code},1,${java.lang.Long.toHexString(line.color).takeLast(6).uppercase()}\n")
+            for (way in listOf(line.stations, line.stations.reversed())) {
+                var start = 5 * 3600 + k * 150
+                while (start < 25 * 3600) {
+                    val id = "${line.code}-${way.first().code}-$start"
+                    trips.append("${line.code},ALL,$id,${way.last().title}\n")
+                    way.forEachIndexed { i, st ->
+                        val t = start + i * 180
+                        val hms = "%02d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60)
+                        times.append("$id,$hms,$hms,${st.code},${i + 1}\n")
+                    }
+                    start += 600
+                }
+            }
+        }
+        val files = mapOf(
+            "agency.txt" to "agency_id,agency_name,agency_url,agency_timezone\nPATH,PATH,https://www.panynj.gov,America/New_York\n",
+            "stops.txt" to stops.toString(),
+            "routes.txt" to routes.toString(),
+            "trips.txt" to trips.toString(),
+            "stop_times.txt" to times.toString(),
+            "calendar.txt" to "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+                "ALL,1,1,1,1,1,1,1,${ymd(today.minusDays(1))},${ymd(today.plusDays(30))}\n",
+        )
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { z ->
+            for ((name, text) in files) {
+                z.putNextEntry(java.util.zip.ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+}
+
 class TestHudsonApp : HudsonApp() {
     override fun onCreate() {
         WorkManagerTestInitHelper.initializeTestWorkManager(this)
-        Graph.init(this, SampleFeed, SampleAlerts)
+        Graph.init(this, SampleFeed, SampleAlerts, SampleTimetable)
         super.onCreate()
     }
 }
@@ -143,6 +195,14 @@ class WalkthroughTest {
             rule.runOnUiThread { action(0f, dy) }
             settle(600)
         }
+    }
+
+    /** Scrolls the tallest vertical list on screen, for lists whose rows are only composed once in view. */
+    private fun scrollMain(dy: Float) {
+        val node = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).fetchSemanticsNodes().maxBy { it.size.height }
+        val action = checkNotNull(scrollAction(node)) { "no vertical list on screen" }
+        rule.runOnUiThread { action(0f, dy) }
+        settle(600)
     }
 
     private fun shot(name: String, folder: String = "roborazzi") {
@@ -217,6 +277,22 @@ class WalkthroughTest {
             tap("STOP")
             waitFor("TRACK ON LOCK SCREEN")
         }
+        step("03b_scheduled_trains") {
+            // After the live trains, PATH's timetable carries on, more quietly, under hour headings.
+            scrollMain(700f)
+            waitFor("SCHEDULED")
+            settle(900)
+            shot("03b_favorites_scheduled")
+            assertTrue("planned trains are read out as scheduled", described().any { it.startsWith("Scheduled, ") })
+            val first = described().count { it.startsWith("Scheduled, ") }
+            // Scrolling on shows more, a few at a time, with the hour heading pinned at the top.
+            repeat(3) { scrollMain(900f) }
+            settle(900)
+            shot("03c_favorites_scheduled_scrolled")
+            assertTrue("more planned trains appear as you scroll", described().count { it.startsWith("Scheduled, ") } >= first)
+            scrollMain(-20_000f)
+            waitFor("TRACK ON LOCK SCREEN")
+        }
         step("05_stations_list") {
             tapDescribed("Stations")
             waitFor("NEW JERSEY")
@@ -285,6 +361,13 @@ class WalkthroughTest {
             waitFor("TO NEW JERSEY")
             settle(1500)
             shot("11_station_hoboken")
+            // The station board keeps its timetable behind a tap, one direction at a time.
+            rule.onAllNodesWithText("LATER TRAINS").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+            settle(900)
+            waitFor("SCHEDULED")
+            scrollTo("SCHEDULED")
+            shot("11b_station_later_trains")
+            scrollMain(-20_000f)
             assertTrue("the lift alert that names Hoboken shows on its board", exists("Elevators Severe Storm Shutdown"))
             // Android may put the app away and rebuild it at any moment: you must come back to the same page.
             rule.activityRule.scenario.recreate()

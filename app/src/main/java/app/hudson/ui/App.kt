@@ -131,6 +131,7 @@ fun HudsonRoot(askNotificationsOnStart: Boolean = false) {
     val settings by Graph.settings.flow.collectAsStateWithLifecycle(initialValue = null)
     val feed by Graph.feed.flow.collectAsStateWithLifecycle()
     val alertsSnapshot by Graph.alerts.flow.collectAsStateWithLifecycle()
+    val timetable by Graph.timetable.flow.collectAsStateWithLifecycle()
     val backStack = rememberNavBackStack(navKeys, TabsKey)
     var tabName by rememberSaveable { mutableStateOf(Tab.TRAINS.name) }
     val tab = Tab.valueOf(tabName)
@@ -139,7 +140,10 @@ fun HudsonRoot(askNotificationsOnStart: Boolean = false) {
     LaunchedEffect(Unit) {
         Graph.feed.cached()
         Graph.alerts.cached()
+        Graph.timetable.cached()
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // PATH's timetable, for the planned trains after the live ones: weekly at most, see TimetableRepository.
+            launch { Graph.timetable.refresh() }
             launch {
                 while (true) {
                     Graph.feed.refresh(maxAgeMs = 10_000)
@@ -252,6 +256,7 @@ fun HudsonRoot(askNotificationsOnStart: Boolean = false) {
                                         liveResult = liveResult,
                                         onSettings = { backStack.add(SettingsKey) },
                                         alerts = current,
+                                        timetable = timetable,
                                     )
                                     Tab.STATIONS -> StationsScreen(
                                         feed = feed, now = now, alerts = current,
@@ -267,7 +272,7 @@ fun HudsonRoot(askNotificationsOnStart: Boolean = false) {
                 entry<StationKey> { key ->
                     val station = Station.of(key.code) ?: Station.EXCHANGE_PLACE
                     StationScreen(
-                        station = station, feed = feed, now = now, alerts = Alerts.at(station, current), favorites = st.favorites,
+                        station = station, feed = feed, now = now, alerts = Alerts.at(station, current), favorites = st.favorites, timetable = timetable,
                         onBack = { backStack.removeLastOrNull() },
                         onAdd = { direction ->
                             save { it.copy(favorites = it.favorites + Favorite.create(station, direction, emptyList(), "f" + System.currentTimeMillis())) }

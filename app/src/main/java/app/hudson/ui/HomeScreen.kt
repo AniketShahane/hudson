@@ -23,6 +23,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,6 +68,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -73,6 +80,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
@@ -104,6 +112,7 @@ import app.hudson.core.Station
 import app.hudson.data.Graph
 import app.hudson.data.Settings
 import app.hudson.data.feed.FeedSnapshot
+import app.hudson.data.feed.Timetable
 import app.hudson.domain.Alert
 import app.hudson.domain.Alerts
 import app.hudson.domain.Board
@@ -112,6 +121,9 @@ import app.hudson.domain.Boards
 import app.hudson.domain.Departure
 import app.hudson.domain.Favorite
 import app.hudson.domain.Ink
+import app.hudson.domain.LaterRow
+import app.hudson.domain.Lookahead
+import app.hudson.domain.TimetableState
 import app.hudson.domain.TimeText
 import app.hudson.notify.LiveNotifier
 import app.hudson.widget.PosterRenderer
@@ -122,6 +134,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val APP_REFRESH_MS = 30_000L
+
+/** Planned trains shown before you scroll, and how many more each time the list nears its end. */
+private const val PLANNED_FIRST = 3
+private const val PLANNED_STEP = 8
 private val NightInk = Color(0xFF141414)
 
 // ---------------------------------------------------------------------------------------------
@@ -130,7 +146,7 @@ private val NightInk = Color(0xFF141414)
 @Composable
 internal fun Home(
     settings: Settings, feed: FeedSnapshot?, now: Long, onPick: (Int) -> Unit, onTrack: () -> Unit, onStop: () -> Unit,
-    liveResult: LiveNotifier.Result?, onSettings: () -> Unit, alerts: List<Alert> = emptyList(),
+    liveResult: LiveNotifier.Result?, onSettings: () -> Unit, alerts: List<Alert> = emptyList(), timetable: Timetable? = null,
 ) {
     val s = SwissTheme.colors
     val favorites = settings.favorites.ifEmpty { Favorite.defaults }
@@ -146,41 +162,59 @@ internal fun Home(
                 Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings", tint = s.ink)
             }
         }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Spacer(Modifier.height(12.dp))
-            if (favorites.size > 1) Text("FAVORITES", style = Type.label, color = s.muted, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp).semantics { heading() })
-            StationSwitcher(favorites, selected, onPick)
-            // What PATH is saying about this station, right where its trains are: one line each, tap to read.
-            val here = Alerts.at(favorites[selected].station, alerts)
-            if (here.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                AlertsBlock(here)
+        // Live trains first, then PATH's timetable, revealed a few at a time as you scroll.
+        val liveFresh = board.state == BoardState.OK || board.state == BoardState.EMPTY
+        val planned = remember(favorites[selected], timetable, feed, now / 60_000) {
+            Lookahead.scheduled(favorites[selected], timetable, board.departures, liveFresh, now)
+        }
+        var plannedShown by remember(selected, timetable) { mutableIntStateOf(PLANNED_FIRST) }
+        val list = rememberLazyListState()
+        LaunchedEffect(list, planned.size) {
+            snapshotFlow { list.layoutInfo.let { (it.visibleItemsInfo.lastOrNull()?.index ?: 0) to it.totalItemsCount } }
+                .collect { (last, total) -> if (last >= total - 2 && plannedShown < planned.size) plannedShown += PLANNED_STEP }
+        }
+        LazyColumn(Modifier.weight(1f), state = list) {
+            item(key = "top") {
+                Column {
+                    Spacer(Modifier.height(12.dp))
+                    if (favorites.size > 1) Text("FAVORITES", style = Type.label, color = s.muted, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp).semantics { heading() })
+                    StationSwitcher(favorites, selected, onPick)
+                    // What PATH is saying about this station, right where its trains are: one line each, tap to read.
+                    val here = Alerts.at(favorites[selected].station, alerts)
+                    if (here.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        AlertsBlock(here)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
             }
-            Spacer(Modifier.height(16.dp))
-            // Switching station slides the whole board the way you moved along the row of stations.
-            AnimatedContent(
-                targetState = selected,
-                transitionSpec = {
-                    val dir = if (targetState > initialState) 1 else -1
-                    (slideInHorizontally(Motion.move()) { it / 5 * dir } + fadeIn(Motion.enter)) togetherWith
-                        (slideOutHorizontally(Motion.move()) { -it / 5 * dir } + fadeOut(Motion.exit))
-                },
-                label = "station",
-            ) { shown ->
-                val shownBoard = if (shown == selected) board else Boards.build(favorites[shown.coerceIn(favorites.indices)], feed, now)
-                Column(Modifier.animateContentSize(Motion.resize)) {
-                    Hero(shownBoard, now, height = 250)
-                    Spacer(Modifier.height(20.dp))
-                    if (shownBoard.later.isNotEmpty()) {
-                        Text("THEN", style = Type.label, color = s.muted, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
-                        shownBoard.later.take(4).forEachIndexed { i, d ->
-                            if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(s.rule))
-                            TrainRow(d, now)
+            item(key = "board") {
+                // Switching station slides the whole board the way you moved along the row of stations.
+                AnimatedContent(
+                    targetState = selected,
+                    transitionSpec = {
+                        val dir = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally(Motion.move()) { it / 5 * dir } + fadeIn(Motion.enter)) togetherWith
+                            (slideOutHorizontally(Motion.move()) { -it / 5 * dir } + fadeOut(Motion.exit))
+                    },
+                    label = "station",
+                ) { shown ->
+                    val shownBoard = if (shown == selected) board else Boards.build(favorites[shown.coerceIn(favorites.indices)], feed, now)
+                    Column(Modifier.animateContentSize(Motion.resize)) {
+                        Hero(shownBoard, now, height = 250)
+                        Spacer(Modifier.height(20.dp))
+                        if (shownBoard.later.isNotEmpty()) {
+                            Text("THEN", style = Type.label, color = s.muted, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
+                            shownBoard.later.take(4).forEachIndexed { i, d ->
+                                if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(s.rule))
+                                TrainRow(d, now)
+                            }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            laterTrains(planned.take(plannedShown), now, Lookahead.state(timetable, now), timetable, keyPrefix = "f$selected")
+            item(key = "end") { Spacer(Modifier.height(16.dp)) }
         }
         Column(Modifier.animateContentSize(Motion.resize)) { LiveNote(liveResult, tracking) }
         AnimatedContent(targetState = tracking, transitionSpec = { fadeIn(Motion.enter) togetherWith fadeOut(Motion.exit) }, label = "tracking") { on ->
@@ -346,6 +380,78 @@ internal fun LineBar(colors: List<Long>, width: Int, height: Int) {
     Column(Modifier.size(width.dp, height.dp).clip(RoundedCornerShape(2.dp))) {
         colors.ifEmpty { listOf(0xFF8A8A8AL) }.take(2).forEach { c -> Box(Modifier.fillMaxWidth().weight(1f).background(Color(c.toInt()))) }
     }
+}
+
+/**
+ * The trains after the live ones, from PATH's timetable: a "SCHEDULED" heading, then the trains
+ * under hour headings that stay pinned to the top while their hour scrolls by. When the copy of
+ * the timetable has run out, one quiet line says so instead.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+internal fun LazyListScope.laterTrains(planned: List<Departure>, now: Long, state: TimetableState, timetable: Timetable?, keyPrefix: String) {
+    if (state == TimetableState.EXPIRED) {
+        item(key = "$keyPrefix-expired") {
+            Text(Lookahead.expiredNote(timetable), style = Type.body.copy(fontSize = 14.sp), color = SwissTheme.colors.muted, modifier = Modifier.padding(start = 4.dp, top = 16.dp, end = 4.dp))
+        }
+        return
+    }
+    if (planned.isEmpty()) return
+    item(key = "$keyPrefix-scheduled") { ScheduledHeading(Modifier.animateItem()) }
+    for (row in Lookahead.rows(planned, now)) {
+        when (row) {
+            is LaterRow.Hour -> stickyHeader(key = "$keyPrefix-h${row.atMs}") { HourHeading(row.label) }
+            is LaterRow.Train -> item(key = "$keyPrefix-t${row.departure.atMs}-${row.departure.label}-${row.departure.colors.firstOrNull()}") {
+                PlannedRow(row.departure, now, Modifier.animateItem())
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ScheduledHeading(modifier: Modifier = Modifier) {
+    val s = SwissTheme.colors
+    Row(modifier.fillMaxWidth().padding(start = 4.dp, top = 28.dp, bottom = 2.dp).semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.Bottom) {
+        Text("SCHEDULED", style = Type.label, color = s.muted)
+        Spacer(Modifier.weight(1f))
+        Text("PATH TIMETABLE", style = Type.label.copy(fontSize = 10.sp), color = s.muted.copy(alpha = 0.7f))
+    }
+}
+
+/** "8 PM": opaque, so the trains scroll away underneath it. */
+@Composable
+internal fun HourHeading(label: String) {
+    val s = SwissTheme.colors
+    Column(Modifier.fillMaxWidth().background(s.paper).semantics { heading() }) {
+        Text(label, style = Type.label.copy(fontSize = 11.sp), color = s.ink.copy(alpha = 0.8f), modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(s.rule))
+    }
+}
+
+/**
+ * A planned train: quieter than a live one. An outlined line bar instead of a solid one, the time
+ * a step lighter, and how far off it is only within the hour; past that the time is enough.
+ */
+@Composable
+internal fun PlannedRow(d: Departure, now: Long, modifier: Modifier = Modifier) {
+    val s = SwissTheme.colors
+    val left = d.atMs - now
+    val description = "Scheduled, ${TimeText.clockAmPm(d.atMs)}, to ${d.headsign}"
+    Row(modifier.fillMaxWidth().height(52.dp).clearAndSetSemantics { contentDescription = description }, verticalAlignment = Alignment.CenterVertically) {
+        HollowLineBar(d.colors, width = 8, height = 28)
+        Spacer(Modifier.width(14.dp))
+        Text(TimeText.clock(d.atMs), style = Type.time.copy(fontSize = 20.sp), color = s.ink.copy(alpha = 0.72f))
+        Spacer(Modifier.width(14.dp))
+        Text(d.label.uppercase(), style = Type.label, color = s.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (left in 0 until Lookahead.COUNTDOWN_WITHIN_MS) Text(TimeText.countdown(d.atMs, now).uppercase(), style = Type.label, color = s.muted)
+    }
+}
+
+/** The line colour as an outline: the same train colours as a live row, without the weight. */
+@Composable
+internal fun HollowLineBar(colors: List<Long>, width: Int, height: Int) {
+    val c = colors.ifEmpty { listOf(0xFF8A8A8AL) }.map { Color(it.toInt()) }
+    val brush = if (c.size > 1) Brush.verticalGradient(0f to c[0], 0.5f to c[0], 0.5f to c[1], 1f to c[1]) else Brush.verticalGradient(listOf(c[0], c[0]))
+    Box(Modifier.size(width.dp, height.dp).border(2.dp, brush, RoundedCornerShape(2.dp)))
 }
 
 /** Says why tracking is not on the lock screen, and takes the user to the switch that fixes it. */
