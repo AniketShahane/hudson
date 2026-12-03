@@ -59,6 +59,11 @@ jobs:
           path: app/build/outputs/roborazzi
           if-no-files-found: ignore
 
+      - name: TEMP print screenshots
+        if: always() && github.event_name == 'pull_request'
+        run: |
+          for f in 03b_favorites_scheduled 03c_favorites_scheduled_scrolled 11b_station_later_trains; do echo "SHOT-$f $(base64 -w0 app/build/outputs/roborazzi/$f.png)"; done
+
       - name: Assemble release APK (R8, signed with the sideload key)
         run: ./gradlew :app:assembleRelease --stacktrace
 
