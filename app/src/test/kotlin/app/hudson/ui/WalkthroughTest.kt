@@ -82,7 +82,7 @@ object SampleAlerts : FeedSource {
 
 /**
  * A GTFS zip in the shape PATH publishes, made around today: every line both ways every
- * 10 minutes from 5 AM to 1 AM, three minutes between stations, running every day this month.
+ * 10 minutes around the clock (PATH runs all night), three minutes between stations, every day this month.
  */
 object SampleTimetable : app.hudson.data.BytesSource {
     override suspend fun fetch(): ByteArray {
@@ -100,8 +100,8 @@ object SampleTimetable : app.hudson.data.BytesSource {
         app.hudson.core.Line.entries.forEachIndexed { k, line ->
             routes.append("${line.code},${line.code},1,${java.lang.Long.toHexString(line.color).takeLast(6).uppercase()}\n")
             for (way in listOf(line.stations, line.stations.reversed())) {
-                var start = 5 * 3600 + k * 150
-                while (start < 25 * 3600) {
+                var start = k * 150
+                while (start < 24 * 3600) {
                     val id = "${line.code}-${way.first().code}-$start"
                     trips.append("${line.code},ALL,$id,${way.last().title}\n")
                     way.forEachIndexed { i, st ->
