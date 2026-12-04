@@ -33,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,19 +44,22 @@ import app.hudson.domain.AlertKind
 import app.hudson.domain.TimeText
 
 /**
- * PATH's alerts for one place, kept small: each is a single line until tapped, and with more than
- * two only the first shows until you ask for the rest, so the trains are never pushed off the
- * screen. Alerts live with the station they are about; there is no separate alerts screen.
+ * PATH's alerts for one place, kept to a single line: with one alert it is that alert's heading;
+ * with more, the first heading and how many others there are ("+2"). A tap lays them all out,
+ * each still one line until tapped, so the trains are never pushed off the screen. Alerts live
+ * with the station they are about; there is no separate alerts screen.
  */
 @Composable
 internal fun AlertsBlock(alerts: List<Alert>, modifier: Modifier = Modifier) {
     val s = SwissTheme.colors
     var all by rememberSaveable { mutableStateOf(false) }
-    val folds = alerts.size > 2
+    val folds = alerts.size > 1
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(s.block)) {
+        if (folds) {
+            Unfold(visible = !all) { AlertSummary(alerts) { all = true } }
+        }
         alerts.forEachIndexed { i, alert ->
-            // The first is always there; the rest unfold together. One short movement, nothing chasing it.
-            Unfold(visible = i == 0 || !folds || all) {
+            Unfold(visible = !folds || all) {
                 Column {
                     if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(s.rule))
                     AlertRow(alert, flagged = alert.kind == AlertKind.SERVICE)
@@ -62,14 +67,43 @@ internal fun AlertsBlock(alerts: List<Alert>, modifier: Modifier = Modifier) {
             }
         }
         if (folds) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(s.rule))
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(onClickLabel = if (all) "Show fewer alerts" else "Show all alerts") { all = !all }.padding(horizontal = 16.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text(if (all) "SHOW FEWER" else "${alerts.size - 1} MORE", style = Type.label.copy(fontSize = 11.sp), color = s.muted)
+            Unfold(visible = all) {
+                Column {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(s.rule))
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(onClickLabel = "Show fewer alerts") { all = false }.padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text("SHOW FEWER", style = Type.label.copy(fontSize = 11.sp), color = s.muted)
+                    }
+                }
             }
         }
+    }
+}
+
+/** Several alerts folded into one line: the most important heading, then "+N" for the rest. */
+@Composable
+private fun AlertSummary(alerts: List<Alert>, onOpen: () -> Unit) {
+    val s = SwissTheme.colors
+    val first = alerts.first()
+    val others = alerts.size - 1
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Show all ${alerts.size} alerts") { onOpen() }.padding(horizontal = 16.dp, vertical = 14.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (first.kind == AlertKind.SERVICE) {
+            Icon(painterResource(R.drawable.ic_tab_alerts), contentDescription = "Service alert", tint = s.alert, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(first.title, style = Type.bodyBold.copy(fontSize = 15.sp), color = s.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.clip(RoundedCornerShape(8.dp)).background(s.rule).padding(horizontal = 7.dp, vertical = 3.dp)) {
+            Text("+$others", style = Type.label.copy(fontSize = 10.sp), color = s.ink, modifier = Modifier.semantics { contentDescription = "and $others more" })
+        }
+        Spacer(Modifier.width(6.dp))
+        Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = s.muted, modifier = Modifier.size(16.dp).rotate(90f))
     }
 }
 

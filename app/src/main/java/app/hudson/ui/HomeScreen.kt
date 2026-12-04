@@ -216,9 +216,10 @@ internal fun Home(
             laterTrains(planned.take(plannedShown), now, Lookahead.state(timetable, now), timetable, keyPrefix = "f$selected")
             item(key = "end") { Spacer(Modifier.height(16.dp)) }
         }
-        Column(Modifier.animateContentSize(Motion.resize)) { LiveNote(liveResult, tracking) }
+        var why by rememberSaveable { mutableStateOf(false) }
+        Column(Modifier.animateContentSize(Motion.resize)) { LiveNote(liveResult, tracking, why) }
         AnimatedContent(targetState = tracking, transitionSpec = { fadeIn(Motion.enter) togetherWith fadeOut(Motion.exit) }, label = "tracking") { on ->
-            if (on) TrackingStrip(settings.liveUntilMs, onStop) else TrackButton(onTrack)
+            if (on) TrackingStrip(settings.liveUntilMs, onStop, why) { why = !why } else TrackButton(onTrack)
         }
         Text(
             if (board.state == BoardState.STALE) "NO SIGNAL · " + TimeText.updated(board.fetchedAtMs).uppercase() else TimeText.updated(board.fetchedAtMs).uppercase(),
@@ -407,15 +408,16 @@ internal fun LazyListScope.laterTrains(planned: List<Departure>, now: Long, stat
     }
 }
 
+/** "SCHEDULED", with an ⓘ that says where these times come from and how they differ from live ones. */
 @Composable
 internal fun ScheduledHeading(modifier: Modifier = Modifier) {
-    val s = SwissTheme.colors
-    Row(modifier.fillMaxWidth().padding(start = 4.dp, top = 28.dp, bottom = 2.dp).semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.Bottom) {
-        Text("SCHEDULED", style = Type.label, color = s.muted)
-        Spacer(Modifier.weight(1f))
-        Text("PATH TIMETABLE", style = Type.label.copy(fontSize = 10.sp), color = s.muted.copy(alpha = 0.7f))
+    Box(modifier.fillMaxWidth().padding(top = 16.dp)) {
+        InfoLabel("SCHEDULED", SCHEDULED_INFO, topPadding = 0)
     }
 }
+
+internal const val SCHEDULED_INFO =
+    "From PATH's published timetable, not live tracking. A train moves up to the live list once PATH reports it."
 
 /** "8 PM": opaque, so the trains scroll away underneath it. */
 @Composable
@@ -456,13 +458,14 @@ internal fun HollowLineBar(colors: List<Long>, width: Int, height: Int) {
 
 /** Says why tracking is not on the lock screen, and takes the user to the switch that fixes it. */
 @Composable
-private fun LiveNote(result: LiveNotifier.Result?, tracking: Boolean) {
+private fun LiveNote(result: LiveNotifier.Result?, tracking: Boolean, why: Boolean) {
     val s = SwissTheme.colors
     val context = LocalContext.current
     val (text, action) = when {
         result == LiveNotifier.Result.BLOCKED -> "Notifications are off for Hudson. Turn them on" to { LiveNotifier.openNotificationSettings(context) }
         result == LiveNotifier.Result.FAILED -> "Your phone would not show the tracking card. Check notifications" to { LiveNotifier.openNotificationSettings(context) }
-        tracking && (result == LiveNotifier.Result.NOT_PROMOTED || !LiveNotifier.canPromote(context)) ->
+        // Not an error: tracking works, just not on the lock screen. Said only when asked, from the strip's ⓘ.
+        tracking && why && (result == LiveNotifier.Result.NOT_PROMOTED || !LiveNotifier.canPromote(context)) ->
             "It is in your notifications. For the lock screen, allow Live Updates" to { LiveNotifier.openPromotionSettings(context) }
         else -> return
     }
@@ -483,8 +486,9 @@ private fun TrackButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun TrackingStrip(untilMs: Long, onStop: () -> Unit) {
+private fun TrackingStrip(untilMs: Long, onStop: () -> Unit, why: Boolean, onWhy: () -> Unit) {
     val s = SwissTheme.colors
+    val promoted = LiveNotifier.canPromote(LocalContext.current)
     Row(
         Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(16.dp)).background(s.ink).padding(start = 18.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -493,9 +497,10 @@ private fun TrackingStrip(untilMs: Long, onStop: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             // Only claim the lock screen when the phone has actually allowed it there.
-            Text(if (LiveNotifier.canPromote(LocalContext.current)) "ON LOCK SCREEN" else "IN NOTIFICATIONS", style = Type.block, color = s.paper)
+            Text(if (promoted) "ON LOCK SCREEN" else "IN NOTIFICATIONS", style = Type.block, color = s.paper)
             Text("UNTIL ${TimeText.clock(untilMs)}", style = Type.label.copy(fontSize = 10.sp), color = s.paper.copy(alpha = 0.7f))
         }
+        if (!promoted) InfoButton(why, "lock screen tracking", onWhy, tint = s.paper.copy(alpha = 0.7f), openTint = s.paper)
         Surface(onClick = onStop, shape = RoundedCornerShape(12.dp), color = s.paper, contentColor = s.ink, modifier = Modifier.height(48.dp).width(84.dp)) {
             Box(contentAlignment = Alignment.Center) { Text("STOP", style = Type.block) }
         }
@@ -521,36 +526,33 @@ internal fun SettingsScreen(
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         TopBar("SETTINGS", R.drawable.ic_back, "Back", onBack)
 
-        SectionLabel("FAVORITES")
+        InfoLabel("FAVORITES", "Drag ≡ to change the order. The widget steps through them in the same order.")
         Reorderable(settings.favorites, onReorder, onRemove)
         Spacer(Modifier.height(8.dp))
         OutlineBlock("ADD A STATION", R.drawable.ic_add, onAdd)
-        Note("Drag ≡ to change the order. The widget steps through them in the same order.")
 
-        SectionLabel("COLORS")
+        InfoLabel("COLORS", "Applies to the app and the widget. Match my phone takes its colors from your wallpaper.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StationBlock(title = "LINE COLORS", subtitle = "RED, GREEN, BLUE…", selected = !settings.matchPhone, onClick = { onMatchPhone(false) }, modifier = Modifier.weight(1f))
             StationBlock(title = "MATCH MY PHONE", subtitle = "FROM YOUR WALLPAPER", selected = settings.matchPhone, onClick = { onMatchPhone(true) }, modifier = Modifier.weight(1f))
         }
-        Note("Applies to the app and the widget.")
 
-        SectionLabel("LOCK SCREEN TRACKING")
+        InfoLabel("LOCK SCREEN TRACKING", "How long a train stays on your lock screen after you tap Track. You can stop it sooner.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(15, 30, 45, 60).forEach { m ->
                 StationBlock(title = "$m MIN", subtitle = "", selected = settings.liveMinutes == m, onClick = { onMinutes(m) }, modifier = Modifier.weight(1f))
             }
         }
-        Note("How long a train stays on your lock screen after you tap Track.")
         if (Build.VERSION.SDK_INT >= 36 && !LiveNotifier.canPromote(context)) {
             Spacer(Modifier.height(10.dp))
             Group {
-                SettingRow("Allow on the lock screen", "Off in Android's settings: tracking shows only in notifications") { LiveNotifier.openPromotionSettings(context) }
+                SettingRow("Allow on the lock screen", "Off for now: tracking stays in notifications") { LiveNotifier.openPromotionSettings(context) }
             }
         }
 
         SectionLabel("WIDGET")
         Group {
-            SettingRow("Add to home screen", "A poster of your next train, in any size") {
+            SettingRow("Add to home screen", "Your next train, any size") {
                 val manager = AppWidgetManager.getInstance(context)
                 if (manager.isRequestPinAppWidgetSupported) manager.requestPinAppWidget(ComponentName(context, TrainWidgetReceiver::class.java), null, null)
             }
@@ -568,13 +570,17 @@ internal fun SettingsScreen(
 
         SectionLabel("ABOUT")
         Group {
-            Text(
-                "Hudson is an independent app. It is not made by, affiliated with or endorsed by the Port Authority of New York and New Jersey.",
-                style = Type.body.copy(fontSize = 15.sp, lineHeight = 21.sp), color = s.ink, modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp),
-            )
-            Text(
-                "Train times and alerts are PATH's own, read from its public feeds at panynj.gov. They can be wrong or late; check station signs before you travel.",
-                style = Type.body.copy(fontSize = 14.sp, lineHeight = 20.sp), color = s.muted, modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp),
+            // The disclaimer stays visible in one line; the detail is behind the ⓘ.
+            var about by rememberSaveable { mutableStateOf(false) }
+            Row(Modifier.padding(start = 16.dp, top = 6.dp, end = 4.dp, bottom = if (about) 0.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Unofficial app, not affiliated with PATH.", style = Type.body.copy(fontSize = 15.sp, lineHeight = 21.sp), color = s.ink, modifier = Modifier.weight(1f))
+                InfoButton(about, "Hudson", { about = !about })
+            }
+            InfoNote(
+                about,
+                "Hudson is an independent app. It is not made by, affiliated with or endorsed by the Port Authority of New York and New Jersey. " +
+                    "Train times and alerts are PATH's own, read from its public feeds at panynj.gov. They can be wrong or late; check station signs before you travel.",
+                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
             )
             Hairline()
             SettingRow("PATH's official site", "panynj.gov") { openLink(context, "https://www.panynj.gov/path/en/index.html") }
@@ -586,12 +592,6 @@ internal fun SettingsScreen(
             modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 24.dp),
         )
     }
-}
-
-/** A small line of explanation under a control. */
-@Composable
-private fun Note(text: String) {
-    Text(text, style = Type.body.copy(fontSize = 13.sp, lineHeight = 18.sp), color = SwissTheme.colors.muted, modifier = Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp))
 }
 
 /** Rows that belong together, on one card. */
