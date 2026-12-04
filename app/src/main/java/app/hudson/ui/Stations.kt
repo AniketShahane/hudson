@@ -455,9 +455,7 @@ internal fun StationScreen(
             }
             LaterTrains(station, direction, trains, feed, timetable, now)
         }
-        if (Lookahead.state(timetable, now) == TimetableState.EXPIRED) {
-            Text(Lookahead.expiredNote(timetable), style = Type.body.copy(fontSize = 14.sp), color = s.muted, modifier = Modifier.padding(start = 4.dp, top = 16.dp, end = 4.dp))
-        }
+        if (Lookahead.state(timetable, now) == TimetableState.EXPIRED) TimetableGone(timetable)
         Text(TimeText.updated(feed?.fetchedAtMs).uppercase(), style = Type.label.copy(fontSize = 11.sp), color = s.muted, modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 16.dp))
     }
 }
@@ -489,11 +487,12 @@ private fun LaterTrains(station: Station, direction: Direction, live: List<Depar
             }
         }
         if (count > 0 && planned.isNotEmpty()) {
-            ScheduledHeading()
+            val estimated = Lookahead.state(timetable, now) == TimetableState.ESTIMATED
+            ScheduledHeading(estimatedFrom = if (estimated) timetable else null)
             for (r in Lookahead.rows(planned.take(count), now)) {
                 when (r) {
                     is LaterRow.Hour -> HourHeading(r.label)
-                    is LaterRow.Train -> PlannedRow(r.departure, now)
+                    is LaterRow.Train -> PlannedRow(r.departure, now, estimated = estimated)
                 }
             }
         }

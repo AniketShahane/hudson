@@ -86,8 +86,39 @@ data class Timetable(
         out
     }
 
-    /** Trains planned to leave [station] between [fromMs] and [untilMs], soonest first, in the live feed's shape. */
-    fun departures(station: Station, fromMs: Long, untilMs: Long): List<Arrival> {
+    /** A day with no exceptions in any service: an ordinary weekday, Saturday or Sunday, not a holiday. */
+    private fun ordinary(date: LocalDate): Boolean {
+        val d = PathTimetable.ymd(date)
+        return services.values.none { d in it.added || d in it.removed } && services.values.any { it.runsOn(date) }
+    }
+
+    /**
+     * For a [day] after the timetable has run out: the latest ordinary day in it on the same
+     * weekday, whose trains stand in for that day's. Null on a holiday (PATH runs a different
+     * service then, which no ordinary day can stand for) or once the copy is too old to trust.
+     */
+    fun standIn(day: LocalDate): LocalDate? {
+        val last = lastDay ?: return null
+        if (!day.isAfter(last)) return null
+        if (java.time.temporal.ChronoUnit.DAYS.between(last, day) > PathTimetable.ESTIMATE_DAYS) return null
+        if (PathTimetable.holiday(day)) return null
+        var d = last.minusDays(((last.dayOfWeek.value - day.dayOfWeek.value + 7) % 7).toLong())
+        repeat(5) {
+            if (ordinary(d)) return d
+            d = d.minusWeeks(1)
+        }
+        return null
+    }
+
+    /** True while the timetable has run out but its last weeks can still stand in for the days after it. */
+    fun estimating(nowMs: Long): Boolean = !current(nowMs) && standIn(Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalDate()) != null
+
+    /**
+     * Trains planned to leave [station] between [fromMs] and [untilMs], soonest first, in the live
+     * feed's shape. With [estimate], days past the end of the timetable take the trains of the same
+     * weekday in its last weeks (see [standIn]).
+     */
+    fun departures(station: Station, fromMs: Long, untilMs: Long, estimate: Boolean = false): List<Arrival> {
         val events = calls[station] ?: return emptyList()
         val zone = zoneId
         // A train after midnight belongs to the day before (its time reads 24:30), so start a day early.
@@ -95,7 +126,8 @@ data class Timetable(
         val lastQueried = Instant.ofEpochMilli(untilMs).atZone(zone).toLocalDate()
         val out = ArrayList<Arrival>()
         while (!day.isAfter(lastQueried)) {
-            val running = services.filterValues { it.runsOn(day) }.keys
+            val source = if (estimate) standIn(day) ?: day else day
+            val running = services.filterValues { it.runsOn(source) }.keys
             if (running.isNotEmpty()) {
                 // GTFS counts a service day's seconds from "noon minus 12 hours", which is midnight except on the two days the clocks change.
                 val base = ZonedDateTime.of(day, LocalTime.NOON, zone).minusHours(12).toInstant().toEpochMilli()
@@ -131,6 +163,38 @@ data class Timetable(
 object PathTimetable {
     const val URL = "https://rapid.nationalrtap.org/GTFSFileManagement/UserUploadFiles/14843/PATHGTFS.zip"
     val NEW_YORK: ZoneId = ZoneId.of("America/New_York")
+
+    /**
+     * How long after PATH's timetable runs out its last weeks stand in for the days after it.
+     * PATH has been late to post the next timetable before (the Nov 14, 2026 one was still the
+     * latest weeks later); past this, the copy is too old to lean on and nothing is guessed.
+     */
+    const val ESTIMATE_DAYS = 42L
+
+    /**
+     * The days PATH runs a holiday service, which an ordinary day cannot stand in for: New Year's
+     * Day, Memorial Day, Independence Day, Labor Day, Thanksgiving and Christmas, with the fixed
+     * dates also on the weekday they are observed (Friday for a Saturday, Monday for a Sunday).
+     */
+    fun holiday(d: LocalDate): Boolean {
+        fun fixed(month: Int, day: Int): Boolean {
+            val h = LocalDate.of(d.year, month, day)
+            val observed = when (h.dayOfWeek) {
+                java.time.DayOfWeek.SATURDAY -> h.minusDays(1)
+                java.time.DayOfWeek.SUNDAY -> h.plusDays(1)
+                else -> h
+            }
+            return d == h || d == observed
+        }
+        // New Year's Day on a Saturday is observed on the last Friday of the year before.
+        if (d.monthValue == 12 && d.dayOfMonth == 31 && d.dayOfWeek == java.time.DayOfWeek.FRIDAY) return true
+        val nth = (d.dayOfMonth - 1) / 7 + 1
+        val lastOfMonth = d.plusWeeks(1).monthValue != d.monthValue
+        return fixed(1, 1) || fixed(7, 4) || fixed(12, 25) ||
+            (d.monthValue == 5 && d.dayOfWeek == java.time.DayOfWeek.MONDAY && lastOfMonth) ||
+            (d.monthValue == 9 && d.dayOfWeek == java.time.DayOfWeek.MONDAY && nth == 1) ||
+            (d.monthValue == 11 && d.dayOfWeek == java.time.DayOfWeek.THURSDAY && nth == 4)
+    }
 
     /** Larger than any real PATH timetable (about 1.3 MB unzipped in Nov 2026), small enough that a wrong file cannot fill the phone. */
     private const val MAX_FILE_BYTES = 40L * 1024 * 1024

@@ -18,6 +18,11 @@ enum class TimetableState {
     NONE,
     /** Planned trains are listed. */
     CURRENT,
+    /**
+     * PATH's timetable has run out and no newer one is posted yet, so its last weeks stand in for
+     * the days after it: listed as estimates, never as PATH's schedule.
+     */
+    ESTIMATED,
     /** The copy we have has run out: PATH has not published the next one yet. */
     EXPIRED,
 }
@@ -40,6 +45,7 @@ object Lookahead {
     fun state(timetable: Timetable?, nowMs: Long): TimetableState = when {
         timetable == null -> TimetableState.NONE
         timetable.current(nowMs) -> TimetableState.CURRENT
+        timetable.estimating(nowMs) -> TimetableState.ESTIMATED
         else -> TimetableState.EXPIRED
     }
 
@@ -54,7 +60,7 @@ object Lookahead {
     ): List<Departure> {
         if (timetable == null) return emptyList()
         val from = if (liveFresh && live.isNotEmpty()) live.maxOf { it.atMs } + 1 else nowMs
-        val planned = Boards.select(favorite, timetable.departures(favorite.station, from, nowMs + horizonMs), nowMs)
+        val planned = Boards.select(favorite, timetable.departures(favorite.station, from, nowMs + horizonMs, estimate = !timetable.current(nowMs)), nowMs)
         return planned.filter { p -> live.none { l -> l.label == p.label && l.colors == p.colors && Math.abs(l.atMs - p.atMs) <= SAME_TRAIN_MS } }
     }
 
@@ -82,10 +88,20 @@ object Lookahead {
         return out
     }
 
-    /** One line for when the timetable has run out: "PATH's timetable ran out Nov 14 …". */
+    /** The short line for when there is no timetable to show; [expiredNote] says why, behind an ⓘ. */
+    const val EXPIRED_LINE = "No timetable from PATH right now"
+
+    /** Why: "PATH's timetable ran out on Nov 14 …". */
     fun expiredNote(timetable: Timetable?): String {
         val last = timetable?.lastDay?.let { TimeText.day(it) }
         return (if (last != null) "PATH's published timetable ran out on $last" else "PATH's published timetable has run out") +
-            ". Later trains will show here once PATH posts the next one."
+            " and a newer one isn't posted yet. Hudson checks every day; live trains are unaffected."
+    }
+
+    /** What the ⓘ on estimated trains says. */
+    fun estimatedNote(timetable: Timetable?): String {
+        val last = timetable?.lastDay?.let { TimeText.day(it) }
+        return "PATH hasn't posted a timetable past ${last ?: "its last one"}, so these repeat the same weekday from its last weeks. " +
+            "Live trains above are PATH's real times. Holidays are left out."
     }
 }
