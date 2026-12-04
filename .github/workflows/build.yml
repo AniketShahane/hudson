@@ -50,7 +50,27 @@ jobs:
           git commit -q -m "Screenshots for ${GITHUB_SHA}"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" ci-screenshots
 
-      # On pull requests the screenshots are not published to the branch; keep them with the run instead.
+      # Pull requests from this repository: the latest PR's set goes to its own throwaway branch,
+      # so it can be looked at (and compared with ci-screenshots) without downloading an artifact.
+      - name: Publish screenshots to the ci-screenshots-pr branch (pull requests)
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          src=app/build/outputs/roborazzi
+          if [ ! -d "$src" ] || [ -z "$(ls -A "$src" 2>/dev/null)" ]; then
+            echo "No screenshots were produced."
+            exit 0
+          fi
+          out="$(mktemp -d)"
+          cp -r "$src"/. "$out"/
+          cd "$out"
+          git init -q -b ci-screenshots-pr
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Screenshots for PR #${{ github.event.pull_request.number }} at ${{ github.event.pull_request.head.sha }}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" ci-screenshots-pr
+
+      # On pull requests the screenshots are also kept with the run.
       - name: Upload screenshots (pull requests)
         if: always() && github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
