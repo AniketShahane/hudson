@@ -153,15 +153,24 @@ internal fun Home(
     val selected = Math.floorMod(settings.appFavorite, favorites.size)
     val board = Boards.build(favorites[selected], feed, now)
     val tracking = settings.liveUntilMs > now
+    var why by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("HUDSON", style = Type.wordmark, color = s.ink, modifier = Modifier.semantics { heading() })
             Spacer(Modifier.weight(1f))
+            // Tracking is one small pill up here, not a big button over the trains.
+            AnimatedContent(targetState = tracking, transitionSpec = { fadeIn(Motion.enter) togetherWith fadeOut(Motion.exit) }, label = "tracking") { on ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (on && !LiveNotifier.canPromote(LocalContext.current)) InfoButton(why, "lock screen tracking", { why = !why })
+                    if (on) TrackingPill(settings.liveUntilMs, onStop) else TrackPill(onTrack)
+                }
+            }
             IconButton(onClick = onSettings, modifier = Modifier.size(48.dp)) {
                 Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings", tint = s.ink)
             }
         }
+        Column(Modifier.animateContentSize(Motion.resize)) { LiveNote(liveResult, tracking, why) }
         // Live trains first, then PATH's timetable, revealed a few at a time as you scroll.
         val liveFresh = board.state == BoardState.OK || board.state == BoardState.EMPTY
         val planned = remember(favorites[selected], timetable, feed, now / 60_000) {
@@ -215,11 +224,6 @@ internal fun Home(
             }
             laterTrains(planned.take(plannedShown), now, Lookahead.state(timetable, now), timetable, keyPrefix = "f$selected")
             item(key = "end") { Spacer(Modifier.height(16.dp)) }
-        }
-        var why by rememberSaveable { mutableStateOf(false) }
-        Column(Modifier.animateContentSize(Motion.resize)) { LiveNote(liveResult, tracking, why) }
-        AnimatedContent(targetState = tracking, transitionSpec = { fadeIn(Motion.enter) togetherWith fadeOut(Motion.exit) }, label = "tracking") { on ->
-            if (on) TrackingStrip(settings.liveUntilMs, onStop, why) { why = !why } else TrackButton(onTrack)
         }
         Text(
             if (board.state == BoardState.STALE) "NO SIGNAL · " + TimeText.updated(board.fetchedAtMs).uppercase() else TimeText.updated(board.fetchedAtMs).uppercase(),
@@ -391,28 +395,44 @@ internal fun LineBar(colors: List<Long>, width: Int, height: Int) {
 @OptIn(ExperimentalFoundationApi::class)
 internal fun LazyListScope.laterTrains(planned: List<Departure>, now: Long, state: TimetableState, timetable: Timetable?, keyPrefix: String) {
     if (state == TimetableState.EXPIRED) {
-        item(key = "$keyPrefix-expired") {
-            Text(Lookahead.expiredNote(timetable), style = Type.body.copy(fontSize = 14.sp), color = SwissTheme.colors.muted, modifier = Modifier.padding(start = 4.dp, top = 16.dp, end = 4.dp))
-        }
+        item(key = "$keyPrefix-expired") { TimetableGone(timetable) }
         return
     }
     if (planned.isEmpty()) return
-    item(key = "$keyPrefix-scheduled") { ScheduledHeading(Modifier.animateItem()) }
+    val estimated = state == TimetableState.ESTIMATED
+    item(key = "$keyPrefix-scheduled") { ScheduledHeading(Modifier.animateItem(), if (estimated) timetable else null) }
     for (row in Lookahead.rows(planned, now)) {
         when (row) {
             is LaterRow.Hour -> stickyHeader(key = "$keyPrefix-h${row.atMs}") { HourHeading(row.label) }
             is LaterRow.Train -> item(key = "$keyPrefix-t${row.departure.atMs}-${row.departure.label}-${row.departure.colors.firstOrNull()}") {
-                PlannedRow(row.departure, now, Modifier.animateItem())
+                PlannedRow(row.departure, now, Modifier.animateItem(), estimated)
             }
         }
     }
 }
 
-/** "SCHEDULED", with an ⓘ that says where these times come from and how they differ from live ones. */
+/**
+ * "SCHEDULED", with an ⓘ that says where these times come from and how they differ from live ones.
+ * Given an [estimatedFrom] timetable (one that has run out), "ESTIMATED" instead, and the ⓘ says so.
+ */
 @Composable
-internal fun ScheduledHeading(modifier: Modifier = Modifier) {
+internal fun ScheduledHeading(modifier: Modifier = Modifier, estimatedFrom: Timetable? = null) {
     Box(modifier.fillMaxWidth().padding(top = 16.dp)) {
-        InfoLabel("SCHEDULED", SCHEDULED_INFO, topPadding = 0)
+        if (estimatedFrom != null) InfoLabel("ESTIMATED", Lookahead.estimatedNote(estimatedFrom), topPadding = 0)
+        else InfoLabel("SCHEDULED", SCHEDULED_INFO, topPadding = 0)
+    }
+}
+
+/** No timetable to show: one short line, and why behind an ⓘ. */
+@Composable
+internal fun TimetableGone(timetable: Timetable?) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.padding(top = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(Lookahead.EXPIRED_LINE, style = Type.body.copy(fontSize = 14.sp), color = SwissTheme.colors.muted, modifier = Modifier.padding(start = 4.dp))
+            InfoButton(open, "the timetable", { open = !open })
+        }
+        InfoNote(open, Lookahead.expiredNote(timetable))
     }
 }
 
@@ -434,10 +454,10 @@ internal fun HourHeading(label: String) {
  * a step lighter, and how far off it is only within the hour; past that the time is enough.
  */
 @Composable
-internal fun PlannedRow(d: Departure, now: Long, modifier: Modifier = Modifier) {
+internal fun PlannedRow(d: Departure, now: Long, modifier: Modifier = Modifier, estimated: Boolean = false) {
     val s = SwissTheme.colors
     val left = d.atMs - now
-    val description = "Scheduled, ${TimeText.clockAmPm(d.atMs)}, to ${d.headsign}"
+    val description = "${if (estimated) "Estimated" else "Scheduled"}, ${TimeText.clockAmPm(d.atMs)}, to ${d.headsign}"
     Row(modifier.fillMaxWidth().height(52.dp).clearAndSetSemantics { contentDescription = description }, verticalAlignment = Alignment.CenterVertically) {
         HollowLineBar(d.colors, width = 8, height = 28)
         Spacer(Modifier.width(14.dp))
@@ -477,32 +497,37 @@ private fun LiveNote(result: LiveNotifier.Result?, tracking: Boolean, why: Boole
     }
 }
 
+/** Not tracking: a small outlined pill. Tap to put this favorite's trains on the lock screen. */
 @Composable
-private fun TrackButton(onClick: () -> Unit) {
+private fun TrackPill(onClick: () -> Unit) {
     val s = SwissTheme.colors
-    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = s.ink, contentColor = s.paper, modifier = Modifier.fillMaxWidth().height(64.dp)) {
-        Box(contentAlignment = Alignment.Center) { Text("TRACK ON LOCK SCREEN", style = Type.block.copy(fontSize = 16.sp)) }
+    Surface(
+        onClick = onClick, shape = RoundedCornerShape(20.dp), color = Color.Transparent, contentColor = s.ink, border = BorderStroke(2.dp, s.ink),
+        modifier = Modifier.height(40.dp).semantics { contentDescription = "Track on lock screen" },
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(s.ink))
+            Spacer(Modifier.width(8.dp))
+            Text("TRACK", style = Type.block.copy(fontSize = 13.sp))
+        }
     }
 }
 
+/** Tracking: the pill fills in, with a red dot, when it ends, and an ✕ that stops it. */
 @Composable
-private fun TrackingStrip(untilMs: Long, onStop: () -> Unit, why: Boolean, onWhy: () -> Unit) {
+private fun TrackingPill(untilMs: Long, onStop: () -> Unit) {
     val s = SwissTheme.colors
-    val promoted = LiveNotifier.canPromote(LocalContext.current)
-    Row(
-        Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(16.dp)).background(s.ink).padding(start = 18.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val where = if (LiveNotifier.canPromote(LocalContext.current)) "on the lock screen" else "in notifications"
+    Surface(
+        onClick = onStop, shape = RoundedCornerShape(20.dp), color = s.ink, contentColor = s.paper,
+        modifier = Modifier.height(40.dp).semantics { contentDescription = "Tracking $where until ${TimeText.clock(untilMs)}. Stop tracking" },
     ) {
-        Box(Modifier.size(12.dp).clip(CircleShape).background(Color(0xFFD93A30)))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            // Only claim the lock screen when the phone has actually allowed it there.
-            Text(if (promoted) "ON LOCK SCREEN" else "IN NOTIFICATIONS", style = Type.block, color = s.paper)
-            Text("UNTIL ${TimeText.clock(untilMs)}", style = Type.label.copy(fontSize = 10.sp), color = s.paper.copy(alpha = 0.7f))
-        }
-        if (!promoted) InfoButton(why, "lock screen tracking", onWhy, tint = s.paper.copy(alpha = 0.7f), openTint = s.paper)
-        Surface(onClick = onStop, shape = RoundedCornerShape(12.dp), color = s.paper, contentColor = s.ink, modifier = Modifier.height(48.dp).width(84.dp)) {
-            Box(contentAlignment = Alignment.Center) { Text("STOP", style = Type.block) }
+        Row(Modifier.padding(start = 14.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFD93A30)))
+            Spacer(Modifier.width(8.dp))
+            Text(TimeText.clock(untilMs), style = Type.block.copy(fontSize = 13.sp))
+            Spacer(Modifier.width(6.dp))
+            Icon(painterResource(R.drawable.ic_close), contentDescription = null, modifier = Modifier.size(16.dp))
         }
     }
 }

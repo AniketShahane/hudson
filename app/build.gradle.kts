@@ -42,8 +42,8 @@ android {
         // Dynamic colour in widgets needs Android 12; the phone runs Android 17.
         minSdk = 31
         targetSdk = 36
-        versionCode = 24
-        versionName = "2.2.0"
+        versionCode = 25
+        versionName = "2.3.0"
     }
 
     signingConfigs {

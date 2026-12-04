@@ -123,13 +123,49 @@ class TimetableTest {
         assertEquals(listOf(600L, 620L, 640L), jsq.map { (it.atMs - GtfsFixture.at(2026, 11, 26, 0)) / 60_000 })
     }
 
-    @Test fun anExpiredTimetableListsNothing() {
+    @Test fun anExpiredTimetableListsNothingUnlessAskedToEstimate() {
         val december = GtfsFixture.at(2026, 12, 3, 7, 0)
         assertTrue(tt.departures(Station.JOURNAL_SQUARE, december, december + 24 * 3_600_000L).isEmpty())
-        assertEquals(TimetableState.EXPIRED, Lookahead.state(tt, december))
+        assertEquals(TimetableState.ESTIMATED, Lookahead.state(tt, december))
         assertEquals(TimetableState.CURRENT, Lookahead.state(tt, tuesday))
         assertEquals(TimetableState.NONE, Lookahead.state(null, tuesday))
         assertTrue(Lookahead.expiredNote(tt).contains("Nov 30"))
+        assertTrue(Lookahead.estimatedNote(tt).contains("Nov 30"))
+    }
+
+    @Test fun pastItsEndTheSameWeekdayFromTheLastOrdinaryWeekStandsIn() {
+        // Thursday Dec 3: Thanksgiving (Nov 26) is not ordinary, so Thursday Nov 19 stands in.
+        assertEquals(LocalDate.of(2026, 11, 19), tt.standIn(LocalDate.of(2026, 12, 3)))
+        assertEquals(LocalDate.of(2026, 11, 30), tt.standIn(LocalDate.of(2026, 12, 7)))
+        assertEquals(LocalDate.of(2026, 11, 29), tt.standIn(LocalDate.of(2026, 12, 6)))
+        val december = GtfsFixture.at(2026, 12, 3, 7, 0)
+        val exp = tt.departures(Station.EXCHANGE_PLACE, december, december + 4 * 3_600_000L, estimate = true)
+        assertEquals(listOf(GtfsFixture.at(2026, 12, 3, 8, 16), GtfsFixture.at(2026, 12, 3, 9, 4)), exp.map { it.atMs })
+        // Asked only for estimates, days the timetable still covers come from the timetable itself.
+        assertEquals(
+            tt.departures(Station.EXCHANGE_PLACE, tuesday, tuesday + 4 * 3_600_000L),
+            tt.departures(Station.EXCHANGE_PLACE, tuesday, tuesday + 4 * 3_600_000L, estimate = true),
+        )
+    }
+
+    @Test fun holidaysAndOldCopiesAreNotGuessed() {
+        assertEquals(null, tt.standIn(LocalDate.of(2026, 12, 25)))
+        assertEquals(null, tt.standIn(LocalDate.of(2027, 1, 1)))
+        val christmas = GtfsFixture.at(2026, 12, 25, 7, 0)
+        assertTrue(tt.departures(Station.EXCHANGE_PLACE, christmas, christmas + 4 * 3_600_000L, estimate = true).isEmpty())
+        assertEquals(TimetableState.EXPIRED, Lookahead.state(tt, christmas))
+        // Six weeks after it ran out, nothing more is estimated.
+        val february = GtfsFixture.at(2027, 2, 2, 7, 0)
+        assertEquals(TimetableState.EXPIRED, Lookahead.state(tt, february))
+    }
+
+    @Test fun holidayDates() {
+        listOf(
+            LocalDate.of(2026, 11, 26), LocalDate.of(2026, 12, 25), LocalDate.of(2027, 1, 1), LocalDate.of(2027, 5, 31),
+            LocalDate.of(2027, 7, 5), LocalDate.of(2027, 9, 6), LocalDate.of(2027, 12, 24), LocalDate.of(2027, 12, 31),
+        ).forEach { assertTrue(PathTimetable.holiday(it), "$it is a holiday") }
+        listOf(LocalDate.of(2026, 12, 3), LocalDate.of(2026, 11, 19), LocalDate.of(2027, 5, 24), LocalDate.of(2027, 9, 13))
+            .forEach { assertTrue(!PathTimetable.holiday(it), "$it is not a holiday") }
     }
 
     @Test fun survivesTheTripToDiskAndBack() {
