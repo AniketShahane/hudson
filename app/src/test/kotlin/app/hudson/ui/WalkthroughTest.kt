@@ -170,6 +170,14 @@ class WalkthroughTest {
         }
     }
 
+    private fun waitForDescribed(prefix: String, timeoutMs: Long = 30_000) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (described().none { it.startsWith(prefix) }) {
+            check(System.currentTimeMillis() < deadline) { "Timed out waiting for something described \"$prefix\"" }
+            settle(200)
+        }
+    }
+
     private fun tap(text: String) {
         rule.onNodeWithText(text).performSemanticsAction(SemanticsActions.OnClick)
         settle()
@@ -247,7 +255,7 @@ class WalkthroughTest {
         shadowOf(context).grantPermissions(MainActivity.NOTIFICATION_PERMISSION)
 
         step("01_favorites") {
-            waitFor("TRACK ON LOCK SCREEN")
+            waitForDescribed("Track on lock screen")
             waitFor("THEN")
             waitFor("Signal Problem")
             settle(1500)
@@ -271,8 +279,8 @@ class WalkthroughTest {
             rule.onAllNodesWithText("TO NEW JERSEY").onFirst().performSemanticsAction(SemanticsActions.OnClick)
             settle(1500)
             shot("03_favorites_wtc")
-            tap("TRACK ON LOCK SCREEN")
-            waitFor("UNTIL")
+            tapDescribed("Track on lock screen")
+            waitForDescribed("Tracking ")
             settle(800)
             shot("04_tracking")
             // Why it is not on the lock screen is a tap away, not a line that is always there.
@@ -281,8 +289,8 @@ class WalkthroughTest {
             settle(700)
             assertTrue(exists("allow Live Updates"))
             shot("04b_tracking_info")
-            tap("STOP")
-            waitFor("TRACK ON LOCK SCREEN")
+            tapDescribed("Tracking ")
+            waitForDescribed("Track on lock screen")
         }
         step("03b_scheduled_trains") {
             // After the live trains, PATH's timetable carries on, more quietly, under hour headings.
@@ -304,7 +312,7 @@ class WalkthroughTest {
             shot("03c_favorites_scheduled_scrolled")
             assertTrue("more planned trains appear as you scroll", described().count { it.startsWith("Scheduled, ") } >= first)
             scrollMain(-20_000f)
-            waitFor("TRACK ON LOCK SCREEN")
+            waitForDescribed("Track on lock screen")
         }
         step("05_stations_list") {
             tapDescribed("Stations")
@@ -325,7 +333,7 @@ class WalkthroughTest {
             shadowOf(context).grantPermissions(android.Manifest.permission.ACCESS_COARSE_LOCATION)
             shadow.setLocationEnabled(false)
             tapDescribed("Favorites")
-            waitFor("TRACK ON LOCK SCREEN")
+            waitForDescribed("Track on lock screen")
             tapDescribed("Stations")
             waitFor("Location is switched off on this phone.")
             settle(800)
@@ -346,7 +354,7 @@ class WalkthroughTest {
             // Precise permission: the same position now pins down one station.
             shadowOf(context).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION)
             tapDescribed("Favorites")
-            waitFor("TRACK ON LOCK SCREEN")
+            waitForDescribed("Track on lock screen")
             tapDescribed("Stations")
             waitFor("NEAR YOU")
             settle(1200)
@@ -398,7 +406,7 @@ class WalkthroughTest {
         }
         step("13_settings") {
             tapDescribed("Favorites")
-            waitFor("TRACK ON LOCK SCREEN")
+            waitForDescribed("Track on lock screen")
             settle(1000)
             rule.onNodeWithContentDescription("Settings").performSemanticsAction(SemanticsActions.OnClick)
             settle(1200)
@@ -436,7 +444,7 @@ class WalkthroughTest {
             shot("16b_settings_about_open")
             back()
             settle(1200)
-            waitFor("TRACK ON LOCK SCREEN")
+            waitForDescribed("Track on lock screen")
         }
         step("17_fourth_favorite_comes_into_view") {
             // Four favorites no longer fit across the screen. Picking the last one must bring all of it into view.
@@ -454,7 +462,7 @@ class WalkthroughTest {
             settle(1200)
             shot("18_stations_phone_colors")
             tapDescribed("Favorites")
-            waitFor("TRACK ON LOCK SCREEN")
+            waitForDescribed("Track on lock screen")
         }
         step("19_live_notification") {
             val card = runBlocking {
@@ -487,7 +495,7 @@ class WalkthroughTest {
     fun storeScreenshots() {
         rule.mainClock.autoAdvance = false
         step("store") {
-            waitFor("TRACK ON LOCK SCREEN")
+            waitForDescribed("Track on lock screen")
             waitFor("Signal Problem")
             settle(1500)
             shot("phone_1_favorites", "store")
@@ -513,7 +521,7 @@ class WalkthroughTest {
     fun lightMode() {
         rule.mainClock.autoAdvance = false
         step("light") {
-            waitFor("TRACK ON LOCK SCREEN")
+            waitForDescribed("Track on lock screen")
             waitFor("Signal Problem")
             settle(1500)
             shot("light_1_favorites")

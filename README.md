@@ -11,7 +11,9 @@ affiliated with or endorsed by the Port Authority of New York and New Jersey.
   marked *Scheduled* and drawn more quietly (outlined line bar, lighter time), under hour headings
   that stay pinned while you scroll; more appear as you scroll, into tomorrow morning. On a
   station's board they sit behind *Later trains*. A planned train the live feed should already
-  show but does not is left out, and when PATH's timetable has run out the app says so.
+  show but does not is left out. When PATH's timetable has run out and no newer one is posted, the same
+  weekday from its last weeks stands in for up to six weeks, headed *Estimated* (never on holidays); after
+  that the app says, in one line, that there is no timetable.
 - **Alerts**: PATH's own alert feed, shown on the stations and lines each alert touches rather
   than on a screen of its own.
 - **Widget** and **lock-screen tracking**, as below.
