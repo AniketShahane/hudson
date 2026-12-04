@@ -194,7 +194,8 @@ private fun NearYou(near: Locator.Result?, locating: Boolean, feed: FeedSnapshot
                 val fix = near.fix
                 val stations = Geo.near(fix.lat, fix.lon, fix.accuracyMetres)
                 val rough = fix.accuracyMetres > 400 || fix.ageMs > 10 * 60_000
-                SectionLabel(if (rough) "NEAR YOU · APPROXIMATE" else "NEAR YOU")
+                if (rough) InfoLabel("NEAR YOU · APPROXIMATE", "Your phone's position is rough just now, so every station that could be the closest is listed, with its distance.")
+                else SectionLabel("NEAR YOU")
                 if (stations.isEmpty()) {
                     Text("You are not near a PATH station.", style = Type.body.copy(fontSize = 14.sp), color = s.muted, modifier = Modifier.padding(start = 4.dp))
                 } else {
@@ -274,7 +275,8 @@ private fun LineStatus(line: Line, alerts: List<Alert>, modifier: Modifier = Mod
             Box(Modifier.size(width = 8.dp, height = 30.dp).clip(RoundedCornerShape(2.dp)).background(Color(line.color.toInt())))
             Spacer(Modifier.width(14.dp))
             Text(line.title, style = Type.bodyBold.copy(fontSize = 15.sp), color = s.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (about.isEmpty()) "NO ALERTS" else if (about.size == 1) "1 ALERT" else "${about.size} ALERTS", style = Type.label.copy(fontSize = 10.sp), color = if (about.isEmpty()) s.muted else s.alert)
+            // Quiet unless there is something to say: only a line with alerts carries a badge.
+            if (about.isNotEmpty()) Text(if (about.size == 1) "1 ALERT" else "${about.size} ALERTS", style = Type.label.copy(fontSize = 10.sp), color = s.alert)
         }
         if (about.isNotEmpty()) AlertsBlock(about, Modifier.padding(bottom = 8.dp))
     }
@@ -439,11 +441,13 @@ internal fun StationScreen(
                     }
                 }
             }
+            // A few live trains each way keep both directions on one screen; the rest wait behind Later trains.
+            val shown = trains.take(LIVE_SHOWN)
             if (trains.isEmpty()) {
                 Text(if (feed == null) "Getting times from PATH…" else "No trains listed right now.", style = Type.body, color = s.muted, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
             } else {
                 Column(Modifier.animateContentSize(Motion.resize)) {
-                    trains.forEachIndexed { i, d ->
+                    shown.forEachIndexed { i, d ->
                         if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(s.rule))
                         Box(Modifier.arrive(row++)) { TrainRow(d, now) }
                     }
@@ -458,6 +462,9 @@ internal fun StationScreen(
     }
 }
 
+/** Live trains listed each way on a station's board before "LATER TRAINS". */
+private const val LIVE_SHOWN = 4
+
 /**
  * PATH's timetable after the live trains, one tap at a time: "LATER TRAINS" opens the next few
  * under their hour headings, "MORE" the next hours after that. Hidden when the timetable has no
@@ -471,9 +478,17 @@ private fun LaterTrains(station: Station, direction: Direction, live: List<Depar
         Lookahead.scheduled(Favorite("browse", station.code, direction.feedLabel), timetable, live, fresh, now)
     }
     var count by rememberSaveable(station, direction) { mutableIntStateOf(0) }
-    if (planned.isEmpty()) return
+    val moreLive = live.drop(LIVE_SHOWN)
+    if (planned.isEmpty() && moreLive.isEmpty()) return
     Column(Modifier.animateContentSize(Motion.resize)) {
         if (count > 0) {
+            // First the live trains that were held back, then the timetable.
+            moreLive.forEach { d ->
+                Box(Modifier.fillMaxWidth().height(1.dp).background(s.rule))
+                TrainRow(d, now)
+            }
+        }
+        if (count > 0 && planned.isNotEmpty()) {
             ScheduledHeading()
             for (r in Lookahead.rows(planned.take(count), now)) {
                 when (r) {
@@ -482,7 +497,7 @@ private fun LaterTrains(station: Station, direction: Direction, live: List<Depar
                 }
             }
         }
-        if (count < planned.size) {
+        if (count < planned.size || (count == 0 && moreLive.isNotEmpty())) {
             Surface(
                 onClick = { count += if (count == 0) 6 else 12 },
                 shape = RoundedCornerShape(10.dp), color = Color.Transparent, contentColor = s.ink,

@@ -255,8 +255,9 @@ class WalkthroughTest {
             assertTrue("the favorites row has its heading", exists("FAVORITES"))
         }
         step("02_alerts_in_place") {
-            // Exchange Place has three alerts: the delay on its line, its lift, and the storm advisory. One shows; the rest are a tap away.
-            tap("2 MORE")
+            // Exchange Place has three alerts: the delay on its line, its lift, and the storm advisory. They fold into one line; the rest are a tap away.
+            assertTrue("three alerts fold into one line", exists("+2") && !exists("PATH Inclement Weather Advisory"))
+            tap("+2")
             settle(900)
             assertTrue(exists("Hoboken and Exchange Place Elevators") && exists("PATH Inclement Weather Advisory"))
             tap("Signal Problem")
@@ -274,6 +275,12 @@ class WalkthroughTest {
             waitFor("UNTIL")
             settle(800)
             shot("04_tracking")
+            // Why it is not on the lock screen is a tap away, not a line that is always there.
+            assertTrue("the lock-screen hint waits behind the ⓘ", !exists("allow Live Updates"))
+            tapDescribed("About lock screen tracking")
+            settle(700)
+            assertTrue(exists("allow Live Updates"))
+            shot("04b_tracking_info")
             tap("STOP")
             waitFor("TRACK ON LOCK SCREEN")
         }
@@ -283,6 +290,12 @@ class WalkthroughTest {
             waitFor("SCHEDULED")
             settle(900)
             shot("03b_favorites_scheduled")
+            tapDescribed("About scheduled")
+            settle(700)
+            assertTrue("the ⓘ explains scheduled trains", exists("published timetable"))
+            shot("03d_scheduled_info")
+            tapDescribed("About scheduled")
+            settle(500)
             assertTrue("planned trains are read out as scheduled", described().any { it.startsWith("Scheduled, ") })
             val first = described().count { it.startsWith("Scheduled, ") }
             // Scrolling on shows more, a few at a time, with the hour heading pinned at the top.
@@ -416,7 +429,11 @@ class WalkthroughTest {
             scrollTo("ABOUT")
             settle(600)
             shot("16_settings_about_phone_colors")
+            assertTrue("one line of disclaimer is always there", exists("not affiliated with PATH"))
+            tapDescribed("About Hudson")
+            settle(700)
             assertTrue(exists("not made by, affiliated with or endorsed by"))
+            shot("16b_settings_about_open")
             back()
             settle(1200)
             waitFor("TRACK ON LOCK SCREEN")
