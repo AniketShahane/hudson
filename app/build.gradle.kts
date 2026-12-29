@@ -44,14 +44,15 @@ android {
         targetSdk = 36
         // Raise both for every release: a push to main with a new versionCode is published to phones.
         // The environment overrides are for the update test on an emulator (.github/scripts/ota-test.sh).
-        versionCode = System.getenv("HUDSON_TEST_VERSION")?.toInt() ?: 28
-        versionName = "2.4.1"
+        versionCode = System.getenv("HUDSON_TEST_VERSION")?.toInt() ?: 29
+        versionName = "2.4.2"
         val updatesHome = System.getenv("HUDSON_TEST_UPDATES") ?: "https://github.com/AniketShahane/hudson/releases"
         buildConfigField("String", "UPDATES_HOME", "\"$updatesHome\"")
         buildConfigField("long", "UPDATE_CHECK_MS", if (System.getenv("HUDSON_TEST_UPDATES") == null) "3600000L" else "0L")
         manifestPlaceholders["cleartext"] = updatesHome.startsWith("http:").toString()
-        // Where the daily log goes. Empty: it stays on the phone.
-        buildConfigField("String", "LOG_URL", "\"\"")
+        // Where the daily log goes. Empty: it stays on the phone, as in the update test.
+        val logUrl = if (System.getenv("HUDSON_TEST_UPDATES") == null) "" else "" // TODO before merging: the log store's address
+        buildConfigField("String", "LOG_URL", "\"$logUrl\"")
         // The sideloaded app updates itself from GitHub releases; the Play build must not.
         buildConfigField("boolean", "SELF_UPDATE", "true")
     }

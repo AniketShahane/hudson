@@ -15,8 +15,9 @@ the kind of fault, how often, and the build.
 
 ## 1. Gather
 
-1. In `AniketShahane/aloft`, start the workflow `hudson-log.yml` on `main` with `what=gather`. If the job
-   does not start (the Mac is asleep), cancel it and start it once with `runner=ubuntu-latest`.
+1. In `AniketShahane/aloft`, start the workflow `hudson-log.yml` on `main` with `what=gather`. It runs
+   on Aniket's Mac and waits while that sleeps; `runner=ubuntu-latest` only works when the account has
+   GitHub Actions minutes left. If it has not run after a few hours, say so and stop.
 2. Fetch the branch `ci-hudson-log` into a folder of its own. `gathered.txt` must be from this run.
 3. `python3 -I tools/health/check.py <folder>`.
 

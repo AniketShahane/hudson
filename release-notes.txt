@@ -1,1 +1,1 @@
-Choose how long to track a train from a simple menu in Settings
+Sends the app's log once a day, so faults get found. You can turn it off in Settings
