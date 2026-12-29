@@ -242,6 +242,7 @@ class Updater(
     /** Android wants a person's yes. Ask if the app is on screen; otherwise leave a note that leads there. */
     internal fun ask(question: Intent?) {
         val release = (state.value as? UpdateState.Installing)?.release
+        Log.info("update.asks", "onScreen" to MainActivity.onScreen)
         if (MainActivity.onScreen && question != null) {
             if (runCatching { app.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isFailure) failed("Android could not ask to install it")
             // Some phones say nothing when the question is waved away, so the button must not be lost.

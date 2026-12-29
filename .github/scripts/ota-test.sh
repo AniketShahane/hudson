@@ -78,6 +78,8 @@ picture 3-updated
 echo "---- 2. By itself, in the background"
 adb shell input keyevent HOME
 offer 1003
+# Android asks a person about a second update within half a minute of the last one.
+sleep 40
 adb shell am start -W -n $app/.ui.MainActivity
 sleep 12; [ "$(version)" = 1002 ] || fail "The app replaced itself while it was on screen."
 adb shell input keyevent HOME; sleep 4
