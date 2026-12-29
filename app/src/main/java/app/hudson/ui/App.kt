@@ -117,6 +117,7 @@ enum class Tab(val label: String, val icon: Int) {
 
 /** While the app is open: trains every half minute, alerts every few. Nothing here runs in the background. */
 private const val TRAINS_EVERY_MS = 30_000L
+private const val RETRY_EVERY_MS = 60_000L
 private const val ALERTS_EVERY_MS = 3 * 60_000L
 
 /**
@@ -132,6 +133,7 @@ fun HudsonRoot(askNotificationsOnStart: Boolean = false) {
     val feed by Graph.feed.flow.collectAsStateWithLifecycle()
     val alertsSnapshot by Graph.alerts.flow.collectAsStateWithLifecycle()
     val timetable by Graph.timetable.flow.collectAsStateWithLifecycle()
+    val update by Graph.updates.flow.collectAsStateWithLifecycle()
     val backStack = rememberNavBackStack(navKeys, TabsKey)
     var tabName by rememberSaveable { mutableStateOf(Tab.TRAINS.name) }
     val tab = Tab.valueOf(tabName)
@@ -143,7 +145,9 @@ fun HudsonRoot(askNotificationsOnStart: Boolean = false) {
         Graph.timetable.cached()
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             // PATH's timetable, for the planned trains after the live ones: weekly at most, see TimetableRepository.
-            launch { Graph.timetable.refresh() }
+            // Opened in a tunnel, both are asked for again until there is a signal.
+            launch { while (Graph.timetable.refresh().isFailure) delay(RETRY_EVERY_MS) }
+            launch { while (!Graph.updates.check()) delay(RETRY_EVERY_MS) }
             launch {
                 while (true) {
                     Graph.feed.refresh(maxAgeMs = 10_000)
@@ -266,6 +270,7 @@ fun HudsonRoot(askNotificationsOnStart: Boolean = false) {
                                 }
                             }
                         }
+                        UpdateBar(update, onUpdate = { Graph.updates.install() })
                         BottomBar(tab, onTab = { tabName = it.name })
                     }
                 }
@@ -293,6 +298,11 @@ fun HudsonRoot(askNotificationsOnStart: Boolean = false) {
                         onRemove = { id -> save { cur -> cur.copy(favorites = cur.favorites.filterNot { it.id == id }, appFavorite = 0) } },
                         onMinutes = { m -> save { it.copy(liveMinutes = m) } },
                         onMatchPhone = { on -> save { it.copy(matchPhone = on) } },
+                        update = update,
+                        onCheckUpdate = { Graph.updates.check(force = true) },
+                        onUpdate = { Graph.updates.install() },
+                        onAutoUpdate = { on -> save { it.copy(autoUpdate = on) } },
+                        onSendLog = { on -> save { it.copy(sendLog = on) } },
                     )
                 }
                 entry<AddKey> {

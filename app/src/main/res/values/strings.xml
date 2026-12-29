@@ -6,4 +6,7 @@
     <string name="channel_live_description">Next trains for a trip you started, on the lock screen and in the Now Bar.</string>
     <string name="live_next_favorite">Next favorite</string>
     <string name="live_stop">Stop</string>
+    <string name="channel_updates">App updates</string>
+    <string name="update_ready">Hudson %1$s is ready</string>
+    <string name="update_open">Open Hudson to update.</string>
 </resources>

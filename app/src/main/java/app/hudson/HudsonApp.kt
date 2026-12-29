@@ -3,6 +3,7 @@ package app.hudson
 import android.app.Application
 import androidx.work.Configuration
 import app.hudson.data.Graph
+import app.hudson.log.Log
 
 /**
  * Kept as light as possible: this runs before a tap on the widget can be answered when the app
@@ -15,6 +16,7 @@ open class HudsonApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        Log.start(this)
         Graph.init(this)
     }
 }

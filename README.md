@@ -21,7 +21,8 @@ affiliated with or endorsed by the Port Authority of New York and New Jersey.
 Data: `ridepath.json` (arrivals) and `alerts?agency=PATH&hours=24` (alerts) on www.panynj.gov, and
 PATH's GTFS timetable `PATH_GTFS.zip`, also on www.panynj.gov (`data/feed/PathTimetable.kt`; Transitland's
 `feeds/panynj.gov.dmfr.json` lists the current address if it moves again).
-Nothing runs in the background unless a widget is on the home screen or a train is being tracked.
+Trains are fetched in the background only while a widget is on the home screen or a train is being tracked.
+Twice a day the sideloaded app also looks for a new version and, once a day, sends its log.
 
 **Publishing on Google Play:** see [docs/play/PUBLISHING.md](docs/play/PUBLISHING.md) and
 [docs/play/listing.md](docs/play/listing.md). The privacy policy is [docs/privacy.html](docs/privacy.html).
@@ -55,6 +56,15 @@ pages: per station, per direction (ToNY/ToNJ), each train's `secondsToArrival` r
 - Live Update: every ~45 s while running (no foreground service).
 - App: every 30 s while open.
 - Timetable: when the app opens, at most weekly; daily once the copy is within two days of running out.
+
+## Updates and the log
+
+The sideloaded app updates itself from this repository's GitHub releases (Settings → Updates). To release:
+raise `versionCode` and `versionName`, put what changed in the first line of `release-notes.txt`, and merge to
+`main`; once the build and the update test on an emulator are green, CI publishes it. The Google Play build has none of this.
+
+The app keeps a small log of what loaded, failed or crashed (`log/Log.kt`), without location or saved stations,
+and sends it once a day unless that is switched off. How it is read: [docs/health-check.md](docs/health-check.md).
 
 ## Lock screen on One UI 9
 

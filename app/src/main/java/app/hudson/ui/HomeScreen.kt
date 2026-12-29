@@ -56,12 +56,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -89,6 +92,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -104,6 +108,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import app.hudson.BuildConfig
 import app.hudson.R
 import app.hudson.core.Direction
 import app.hudson.core.Network
@@ -126,6 +131,7 @@ import app.hudson.domain.Lookahead
 import app.hudson.domain.TimetableState
 import app.hudson.domain.TimeText
 import app.hudson.notify.LiveNotifier
+import app.hudson.update.UpdateState
 import app.hudson.widget.PosterRenderer
 import app.hudson.widget.Widgets
 import app.hudson.widget.TrainWidgetReceiver
@@ -546,6 +552,11 @@ internal fun SettingsScreen(
     onRemove: (String) -> Unit,
     onMinutes: (Int) -> Unit,
     onMatchPhone: (Boolean) -> Unit,
+    update: UpdateState,
+    onCheckUpdate: suspend () -> Boolean,
+    onUpdate: () -> Unit,
+    onAutoUpdate: (Boolean) -> Unit,
+    onSendLog: (Boolean) -> Unit,
 ) {
     val s = SwissTheme.colors
     val context = LocalContext.current
@@ -595,6 +606,23 @@ internal fun SettingsScreen(
             }
         }
 
+        if (BuildConfig.SELF_UPDATE) {
+            InfoLabel(
+                "UPDATES",
+                "Automatic updates go in over Wi-Fi while you are not using Hudson or tracking a train. " +
+                    "The app log says what loaded, what failed and what crashed. It never holds your location or saved stations, and is deleted after about a month.",
+            )
+            Group {
+                UpdateRow(update, onCheckUpdate, onUpdate)
+                Hairline()
+                SwitchRow("Update automatically", settings.autoUpdate, onAutoUpdate)
+                if (BuildConfig.LOG_URL.isNotEmpty()) {
+                    Hairline()
+                    SwitchRow("Send the app log", settings.sendLog, onSendLog)
+                }
+            }
+        }
+
         SectionLabel("ABOUT")
         Group {
             // The disclaimer stays visible in one line; the detail is behind the ⓘ.
@@ -612,12 +640,47 @@ internal fun SettingsScreen(
             Hairline()
             SettingRow("PATH's official site", "panynj.gov") { openLink(context, "https://www.panynj.gov/path/en/index.html") }
             Hairline()
-            SettingRow("Privacy policy", "Nothing is collected") { openLink(context, PRIVACY_URL) }
+            SettingRow("Privacy policy", if (BuildConfig.LOG_URL.isEmpty() || !settings.sendLog) "Nothing is collected" else "Only the app log leaves your phone") { openLink(context, PRIVACY_URL) }
         }
         Text(
             "HUDSON ${appVersion(context)}", style = Type.label.copy(fontSize = 11.sp), color = s.muted, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 24.dp),
         )
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    val s = SwissTheme.colors
+    Row(
+        Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = Type.bodyBold.copy(fontSize = 16.sp), color = s.ink, modifier = Modifier.weight(1f))
+        Switch(
+            on, onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = s.paper, checkedTrackColor = s.ink, checkedBorderColor = s.ink,
+                uncheckedThumbColor = s.muted, uncheckedTrackColor = s.block, uncheckedBorderColor = s.muted,
+            ),
+        )
+    }
+}
+
+/** Looks for a new version when tapped, or installs the one already found. */
+@Composable
+private fun UpdateRow(update: UpdateState, onCheck: suspend () -> Boolean, onUpdate: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var said by remember { mutableStateOf("Tap to look for a new version") }
+    val words = update.words()
+    SettingRow(words?.title ?: "App updates", words?.note ?: said) {
+        when {
+            words == null -> scope.launch {
+                said = "Looking…"
+                said = if (onCheck()) "You have the latest version" else "Could not look just now"
+            }
+            words.action != null -> onUpdate()
+        }
     }
 }
 
