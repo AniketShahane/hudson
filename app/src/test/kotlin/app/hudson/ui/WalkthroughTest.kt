@@ -471,6 +471,12 @@ class WalkthroughTest {
             fun edges() = rule.onAllNodesWithText("GROVE ST").onFirst().fetchSemanticsNode().let { it.positionInRoot.x to it.positionInRoot.x + it.size.width }
             assertTrue("it starts partly or wholly off the edge: ${edges()} of $width", edges().second > width)
             rule.onAllNodesWithText("GROVE ST").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+            // The pick goes by way of the disk, in real time that settle() does not wait for on a busy machine.
+            val deadline = System.currentTimeMillis() + 30_000
+            while (runBlocking { Graph.settings.current() }.let { it.favorites[it.appFavorite].stationCode } != "GRV") {
+                check(System.currentTimeMillis() < deadline) { "The pick was never saved" }
+                settle(100)
+            }
             settle(1500)
             val (left, right) = edges()
             assertTrue("after picking it, the whole chip is on screen: $left..$right of $width", left >= 0f && right <= width)
