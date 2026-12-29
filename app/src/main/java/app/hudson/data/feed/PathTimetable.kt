@@ -33,6 +33,8 @@ data class Timetable(
     val patterns: List<Pattern> = emptyList(),
     val trips: List<Trip> = emptyList(),
     val fetchedAtMs: Long = 0,
+    /** The address it was downloaded from; a copy from another address than [PathTimetable.URL] is fetched again at once. */
+    val source: String = "",
 ) {
     /** The days a set of trains runs: weekdays in [days] (bit 0 Monday) from [start] to [end], plus [added], minus [removed]. Dates as yyyymmdd. */
     @Serializable
@@ -52,6 +54,9 @@ data class Timetable(
 
         /** The last day this service has any train, or null if it has none. */
         val lastDay: Int? get() = (listOfNotNull(end.takeIf { days != 0 && it > 0 }) + added).maxOrNull()
+
+        /** The first day this service has any train, or null if it has none. */
+        val firstDay: Int? get() = (listOfNotNull(start.takeIf { days != 0 && it > 0 }) + added).minOrNull()
     }
 
     /** Station codes a train calls at, in order; the last is where it terminates. */
@@ -66,6 +71,15 @@ data class Timetable(
 
     /** The last day any train is scheduled, or null when the timetable has none. */
     val lastDay: LocalDate? get() = services.values.mapNotNull { it.lastDay }.maxOrNull()?.let(PathTimetable::fromYmd)
+
+    /** The first day any train is scheduled, or null when the timetable has none. */
+    val firstDay: LocalDate? get() = services.values.mapNotNull { it.firstDay }.minOrNull()?.let(PathTimetable::fromYmd)
+
+    /** True when the day of [nowMs] is inside the timetable: begun, and not yet run out. */
+    fun covers(nowMs: Long): Boolean {
+        val first = firstDay ?: return false
+        return current(nowMs) && !first.isAfter(Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalDate())
+    }
 
     /** True when the timetable still has trains on or after the day of [nowMs]. */
     fun current(nowMs: Long): Boolean {
@@ -156,12 +170,13 @@ data class Timetable(
 
 /**
  * Reads PATH's GTFS schedule (stops, routes, trips, stop_times, calendar, calendar_dates and,
- * if present, frequencies) into a [Timetable]. PATH republishes it every few months and its
- * address has moved before (Mobility Database feed mdb-3696 tracks it), so [URL] is the one
- * place to change.
+ * if present, frequencies) into a [Timetable]. PATH republishes it every few weeks and its
+ * address has moved twice in 2026, so [URL] is the one place to change. An old address keeps
+ * answering with its last, expired file, so a timetable that stays expired means: look for a new
+ * address (Transitland's feeds/panynj.gov.dmfr.json lists the current one).
  */
 object PathTimetable {
-    const val URL = "https://rapid.nationalrtap.org/GTFSFileManagement/UserUploadFiles/14843/PATHGTFS.zip"
+    const val URL = "https://www.panynj.gov/content/dam/path/gtfs/PATH_GTFS.zip"
     val NEW_YORK: ZoneId = ZoneId.of("America/New_York")
 
     /**
@@ -195,6 +210,26 @@ object PathTimetable {
             (d.monthValue == 9 && d.dayOfWeek == java.time.DayOfWeek.MONDAY && nth == 1) ||
             (d.monthValue == 11 && d.dayOfWeek == java.time.DayOfWeek.THURSDAY && nth == 4)
     }
+
+    private const val DAY_MS = 24 * 3_600_000L
+
+    /**
+     * Whether [have] (null: nothing yet) should be downloaded again at [nowMs]: weekly while it is
+     * good, daily from two days before it runs out, and at once when it came from an old address.
+     */
+    fun due(have: Timetable?, nowMs: Long): Boolean {
+        if (have == null || have.source != URL) return true
+        val age = nowMs - have.fetchedAtMs
+        val runningOut = !have.current(nowMs + 2 * DAY_MS)
+        return age > 7 * DAY_MS || (runningOut && age > DAY_MS)
+    }
+
+    /**
+     * Which copy to keep after downloading [fresh]. One that has run out, or that only begins on a
+     * later day, never replaces a copy that is still good today.
+     */
+    fun choose(have: Timetable?, fresh: Timetable, nowMs: Long): Timetable =
+        (if (have != null && have.covers(nowMs) && !fresh.covers(nowMs)) have.copy(fetchedAtMs = nowMs) else fresh).copy(source = URL)
 
     /** Larger than any real PATH timetable (about 1.3 MB unzipped in Nov 2026), small enough that a wrong file cannot fill the phone. */
     private const val MAX_FILE_BYTES = 40L * 1024 * 1024
@@ -330,13 +365,13 @@ object PathTimetable {
         }
 
         // Each trip's calls at the 13 stations, in order.
-        data class Call(val seq: Int, val station: Station?, val secs: Int?)
+        data class Call(val seq: Int, val station: Station?, val secs: Int?, val stops: Boolean)
         val callsByTrip = HashMap<String, MutableList<Call>>()
         for (row in timeRows) {
             val trip = row["trip_id"].orEmpty()
             val secs = seconds(row["departure_time"]?.takeIf { it.isNotBlank() } ?: row["arrival_time"])
             callsByTrip.getOrPut(trip) { ArrayList() }
-                .add(Call(row["stop_sequence"]?.toIntOrNull() ?: 0, matcher.station(row["stop_id"].orEmpty()), secs))
+                .add(Call(row["stop_sequence"]?.toIntOrNull() ?: 0, matcher.station(row["stop_id"].orEmpty()), secs, stops = row["pickup_type"] != "1" || row["drop_off_type"] != "1"))
         }
 
         val frequencies = csv(files["frequencies.txt"]).groupBy { it["trip_id"].orEmpty() }
@@ -350,16 +385,20 @@ object PathTimetable {
             val terminal = calls.lastOrNull()?.station ?: continue
             val kept = ArrayList<Pair<Station, Int>>()
             for (c in calls) {
-                if (c.station == null || c.secs == null) continue
+                // Listed with nobody getting on or off: the train runs through a station that is closed or skipped.
+                if (c.station == null || c.secs == null || !c.stops) continue
                 // Two platform rows for one station in a row: keep the later, the time it leaves.
                 if (kept.lastOrNull()?.first == c.station) kept[kept.size - 1] = c.station to c.secs else kept += c.station to c.secs
             }
             if (kept.size < 2 || kept.last().first != terminal) continue
             val stations = kept.map { it.first }
-            val colors = routeColors[row["route_id"]].orEmpty().ifEmpty {
+            // The overnight train, Journal Square to 33rd Street by way of Hoboken: the live feed gives it both lines' colours.
+            val viaHoboken = Station.HOBOKEN in stations.drop(1).dropLast(1)
+            val colors = if (viaHoboken) listOf(Line.HOB_33.color, Line.JSQ_33.color) else routeColors[row["route_id"]].orEmpty().ifEmpty {
                 Line.entries.firstOrNull { line -> line.stations.containsAll(stations) }?.let { listOf(it.color) }.orEmpty()
             }
-            val headsign = row["trip_headsign"].orEmpty().ifBlank { terminal.title }
+            // Not trip_headsign: PATH puts the route's name there, the same both ways ("Newark - World Trade Center").
+            val headsign = if (viaHoboken) "${terminal.title} via Hoboken" else terminal.title
             val pattern = Timetable.Pattern(stations.map { it.code }, headsign, colors)
             val index = patternIndex.getOrPut(pattern) { patterns.add(pattern); patterns.size - 1 }
             val service = row["service_id"].orEmpty()

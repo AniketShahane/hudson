@@ -7,7 +7,7 @@ affiliated with or endorsed by the Port Authority of New York and New Jersey.
 - **Stations**: all 13 stations as a list (next train each way) or on a live line map; optional
   "stations near you", which lists every station that could be the closest given how sure the
   phone is of its position, and says plainly when location is off, refused or unavailable.
-- **Later trains**: under the live trains, the list carries on from PATH's published timetable,
+- **Later trains**: under the live trains (the feed lists only the next two or three each way), the list carries on from PATH's published timetable,
   marked *Scheduled* and drawn more quietly (outlined line bar, lighter time), under hour headings
   that stay pinned while you scroll; more appear as you scroll, into tomorrow morning. On a
   station's board they sit behind *Later trains*. A planned train the live feed should already
@@ -19,7 +19,8 @@ affiliated with or endorsed by the Port Authority of New York and New Jersey.
 - **Widget** and **lock-screen tracking**, as below.
 
 Data: `ridepath.json` (arrivals) and `alerts?agency=PATH&hours=24` (alerts) on www.panynj.gov, and
-PATH's GTFS timetable (`data/feed/PathTimetable.kt`, URL tracked by Mobility Database feed mdb-3696).
+PATH's GTFS timetable `PATH_GTFS.zip`, also on www.panynj.gov (`data/feed/PathTimetable.kt`; Transitland's
+`feeds/panynj.gov.dmfr.json` lists the current address if it moves again).
 Trains are fetched in the background only while a widget is on the home screen or a train is being tracked.
 Twice a day the sideloaded app also looks for a new version and, once a day, sends its log.
 

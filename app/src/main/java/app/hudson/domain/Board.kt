@@ -73,7 +73,8 @@ object Boards {
             .filter { it.atMs >= nowMs - GRACE_MS }
             .sortedBy { it.atMs }
             // The feed can list one train under two messages a second apart; keep one.
-            .distinctBy { "${it.target?.code ?: it.headsign}@${it.atMs / 20_000}" }
+            // (Two lines can leave for one terminal together, so the line's colour is part of what makes a train.)
+            .distinctBy { "${it.target?.code ?: it.headsign}@${it.atMs / 20_000}@${it.colors}" }
             .take(limit)
             .map { it.toDeparture() }
             .toList()

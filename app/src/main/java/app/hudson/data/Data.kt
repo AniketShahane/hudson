@@ -180,13 +180,7 @@ class TimetableRepository(context: Context, @Volatile var source: BytesSource) {
     }
 
     /** Whether [have] (null: nothing yet) should be fetched again at [nowMs]. */
-    fun due(have: Timetable?, nowMs: Long): Boolean {
-        if (nowMs - lastTryMs < RETRY_MS) return false
-        if (have == null) return true
-        val age = nowMs - have.fetchedAtMs
-        val runningOut = !have.current(nowMs + 2 * DAY_MS)
-        return age > WEEK_MS || (runningOut && age > DAY_MS)
-    }
+    fun due(have: Timetable?, nowMs: Long): Boolean = nowMs - lastTryMs >= RETRY_MS && PathTimetable.due(have, nowMs)
 
     suspend fun refresh(nowMs: Long = System.currentTimeMillis()): Result<Timetable?> {
         val have = cached()
@@ -195,22 +189,19 @@ class TimetableRepository(context: Context, @Volatile var source: BytesSource) {
         return runCatching {
             val zip = source.fetch()
             val fresh = withContext(Dispatchers.Default) { PathTimetable.read(zip, nowMs) } // throws on a bad file, so it never replaces a good copy
-            // A download that has run out never replaces a copy that is still good.
-            val keep = if (have != null && have.current(nowMs) && !fresh.current(nowMs)) have.copy(fetchedAtMs = nowMs) else fresh
+            val keep = PathTimetable.choose(have, fresh, nowMs)
             withContext(Dispatchers.IO) {
                 val tmp = File(file.parentFile, "timetable.tmp")
                 tmp.writeText(PathTimetable.encode(keep))
                 if (!tmp.renameTo(file)) file.writeText(tmp.readText())
             }
             state.value = keep
-            Log.info("timetable", "ms" to System.currentTimeMillis() - nowMs, "bytes" to zip.size, "current" to fresh.current(nowMs), "kept" to (keep !== fresh))
+            Log.info("timetable", "ms" to System.currentTimeMillis() - nowMs, "bytes" to zip.size, "lastDay" to fresh.lastDay, "current" to fresh.current(nowMs), "kept" to (keep !== fresh))
             keep
         }.onFailure { failure("timetable.failed", nowMs, it) }
     }
 
     private companion object {
-        const val DAY_MS = 24 * 3_600_000L
-        const val WEEK_MS = 7 * DAY_MS
         const val RETRY_MS = 3_600_000L
     }
 }
