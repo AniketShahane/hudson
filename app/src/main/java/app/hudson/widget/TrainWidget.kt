@@ -128,7 +128,7 @@ object Widgets {
             tidy?.cancel()
             tidy = scope.launch {
                 delay(TURN_MS)
-                runCatching { repaintAll(context) }
+                runCatching { repaintAll(context) }.onFailure { if (it !is kotlinx.coroutines.CancellationException) app.hudson.log.Log.error("widget.failed", error = it) }
             }
         }
     }

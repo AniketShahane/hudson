@@ -5,6 +5,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
@@ -16,26 +17,57 @@ import app.hudson.domain.Boards
 import app.hudson.domain.LivePlan
 import app.hudson.domain.RefreshPlan
 import app.hudson.domain.at
+import app.hudson.log.Log
 import app.hudson.notify.LiveNotifier
 import app.hudson.widget.MinuteTicker
 import app.hudson.widget.Widgets
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 /** Fetches the feed and redraws every widget, then books the next fetch. */
 class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = logged("refresh") {
         Graph.init(applicationContext)
         val fetched = Graph.feed.refresh(maxAgeMs = 20_000)
         Widgets.repaintAll(applicationContext)
         MinuteTicker.plan(applicationContext)
+        Scheduler.ensureUpkeep(applicationContext)
         Scheduler.planNext(applicationContext)
-        return if (fetched.isSuccess || runAttemptCount >= 2) Result.success() else Result.retry()
+        if (fetched.isSuccess || runAttemptCount >= 2) Result.success() else Result.retry()
+    }
+}
+
+/** Twice a day: a look for a new version, and the day's log on its way. */
+class UpkeepWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = logged("upkeep") {
+        Graph.init(applicationContext)
+        val settings = Graph.settings.current()
+        // The log first: an update that installs itself ends this process.
+        val sent = Graph.logUpload.send(settings.sendLog)
+        Graph.updates.inBackground(settings.autoUpdate, tracking = LivePlan.active(settings.liveUntilMs, System.currentTimeMillis()))
+        if (sent || runAttemptCount >= 3) Result.success() else Result.retry()
+    }
+}
+
+/** Writes down how a job went, above all when Android stopped it or it broke. */
+private suspend fun CoroutineWorker.logged(name: String, block: suspend () -> ListenableWorker.Result): ListenableWorker.Result {
+    val began = System.currentTimeMillis()
+    try {
+        return block().also { Log.info("job", "name" to name, "ms" to System.currentTimeMillis() - began, "result" to it.javaClass.simpleName, "try" to runAttemptCount) }
+    } catch (e: CancellationException) {
+        Log.warn("job.stopped", "name" to name, "ms" to System.currentTimeMillis() - began, "reason" to stopReason)
+        throw e
+    } catch (e: Exception) {
+        Log.error("job.failed", "name" to name, error = e)
+        throw e
     }
 }
 
 /** One beat of a Live Update the user started: refresh, repost, book the next beat. */
 class LiveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = logged("live") { beat() }
+
+    private suspend fun beat(): Result {
         Graph.init(applicationContext)
         val now = System.currentTimeMillis()
         val settings = Graph.settings.current()
@@ -63,6 +95,7 @@ object Scheduler {
     private const val NEXT = "refresh-next"
     private const val NOW = "refresh-now"
     private const val LIVE = "live"
+    private const val UPKEEP = "upkeep"
 
     private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
@@ -70,6 +103,19 @@ object Scheduler {
     fun ensurePeriodic(context: Context) {
         val request = PeriodicWorkRequestBuilder<RefreshWorker>(15, TimeUnit.MINUTES).setConstraints(network).build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
+    }
+
+    /** Unlike the rest, not tied to a widget: the app keeps itself current and says when it is unwell. */
+    fun ensureUpkeep(context: Context) {
+        val terms = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build()
+        val request = PeriodicWorkRequestBuilder<UpkeepWorker>(12, TimeUnit.HOURS).setInitialDelay(1, TimeUnit.HOURS).setConstraints(terms).build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(UPKEEP, ExistingPeriodicWorkPolicy.KEEP, request)
+    }
+
+    /** The app crashed since it last ran: its log goes now rather than tonight. */
+    fun upkeepSoon(context: Context) {
+        val request = OneTimeWorkRequestBuilder<UpkeepWorker>().setConstraints(network).build()
+        WorkManager.getInstance(context).enqueueUniqueWork("$UPKEEP-soon", ExistingWorkPolicy.KEEP, request)
     }
 
     fun stopAll(context: Context) {
@@ -128,6 +174,7 @@ object LiveSession {
         val settings = Graph.settings.current()
         val card = LivePlan.card(Boards.build(settings.favorites.at(settings.liveFavorite), Graph.feed.cached(), now), now, settings.liveUntilMs)
         val result = LiveNotifier.post(context, card)
+        if (result == LiveNotifier.Result.FAILED) Log.error("track.failed") else Log.info("track", "result" to result.name)
         if (result == LiveNotifier.Result.BLOCKED || result == LiveNotifier.Result.FAILED) {
             Graph.settings.update { it.copy(liveUntilMs = 0) }
             return result

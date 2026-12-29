@@ -42,8 +42,18 @@ android {
         // Dynamic colour in widgets needs Android 12; the phone runs Android 17.
         minSdk = 31
         targetSdk = 36
-        versionCode = 25
-        versionName = "2.3.0"
+        // Raise both for every release: a push to main with a new versionCode is published to phones.
+        // The environment overrides are for the update test on an emulator (.github/scripts/ota-test.sh).
+        versionCode = System.getenv("HUDSON_TEST_VERSION")?.toInt() ?: 27
+        versionName = "2.4.0"
+        val updatesHome = System.getenv("HUDSON_TEST_UPDATES") ?: "https://github.com/AniketShahane/hudson/releases"
+        buildConfigField("String", "UPDATES_HOME", "\"$updatesHome\"")
+        buildConfigField("long", "UPDATE_CHECK_MS", if (System.getenv("HUDSON_TEST_UPDATES") == null) "3600000L" else "0L")
+        manifestPlaceholders["cleartext"] = updatesHome.startsWith("http:").toString()
+        // Where the daily log goes. Empty: it stays on the phone.
+        buildConfigField("String", "LOG_URL", "\"\"")
+        // The sideloaded app updates itself from GitHub releases; the Play build must not.
+        buildConfigField("boolean", "SELF_UPDATE", "true")
     }
 
     signingConfigs {
@@ -82,6 +92,8 @@ android {
             initWith(getByName("release"))
             matchingFallbacks += "release"
             signingConfig = signingConfigs.getByName("upload")
+            buildConfigField("boolean", "SELF_UPDATE", "false")
+            buildConfigField("String", "LOG_URL", "\"\"")
         }
     }
 
@@ -92,6 +104,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     lint {
@@ -139,6 +152,8 @@ tasks.withType<Test>().configureEach {
     maxHeapSize = "2g"
     systemProperty("robolectric.pixelCopyRenderMode", "hardware")
     systemProperty("roborazzi.test.record", "true")
+    // Google's mirror of Maven Central: Central itself turns shared machines away (HTTP 429).
+    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
     timeout.set(Duration.ofMinutes(15))
     testLogging {
         events("failed")

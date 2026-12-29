@@ -135,7 +135,7 @@ object SampleTimetable : app.hudson.data.BytesSource {
 class TestHudsonApp : HudsonApp() {
     override fun onCreate() {
         WorkManagerTestInitHelper.initializeTestWorkManager(this)
-        Graph.init(this, SampleFeed, SampleAlerts, SampleTimetable)
+        Graph.init(this, SampleFeed, SampleAlerts, SampleTimetable, updatesHome = "http://127.0.0.1:9")
         super.onCreate()
     }
 }
@@ -442,9 +442,27 @@ class WalkthroughTest {
             settle(700)
             assertTrue(exists("not made by, affiliated with or endorsed by"))
             shot("16b_settings_about_open")
+            scrollTo("UPDATES")
+            settle(600)
+            tapDescribed("About updates")
+            settle(700)
+            assertTrue(exists("never holds your location"))
+            shot("16c_settings_updates")
+            tap("Update automatically")
+            settle(500)
+            assertTrue("automatic updates can be switched off", runBlocking { !Graph.settings.current().autoUpdate })
             back()
             settle(1200)
             waitForDescribed("Track on lock screen")
+        }
+        step("16d_update_offered") {
+            Graph.updates.show(app.hudson.update.UpdateState.Available(app.hudson.domain.Release(99, "9.9.0", "", "", 1, "Fixes missing train times")))
+            settle(1000)
+            assertTrue(exists("Update to 9.9.0"))
+            shot("16d_update_offered")
+            Graph.updates.show(app.hudson.update.UpdateState.None)
+            settle(1000)
+            assertTrue(!exists("Update to 9.9.0"))
         }
         step("17_fourth_favorite_comes_into_view") {
             // Four favorites no longer fit across the screen. Picking the last one must bring all of it into view.

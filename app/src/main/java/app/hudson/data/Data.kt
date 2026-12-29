@@ -8,6 +8,9 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.hudson.BuildConfig
+import app.hudson.core.Network
+import app.hudson.core.Station
 import app.hudson.data.feed.AlertsSnapshot
 import app.hudson.data.feed.FeedSnapshot
 import app.hudson.data.feed.PathAlerts
@@ -15,6 +18,9 @@ import app.hudson.data.feed.PathTimetable
 import app.hudson.data.feed.RidePathFeed
 import app.hudson.data.feed.Timetable
 import app.hudson.domain.Favorite
+import app.hudson.log.Log
+import app.hudson.log.LogUpload
+import app.hudson.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,8 +92,21 @@ class FeedRepository(context: Context, @Volatile var source: FeedSource) {
             }
             state.value = snapshot
             snapshot
-        }
+        }.onSuccess { s ->
+            // Which platforms the feed leaves empty: at night some are, by day none should be.
+            val seen = s.arrivals.mapTo(HashSet()) { it.station to it.direction }
+            val empty = Station.entries.flatMap { st -> Network.directions(st).filter { st to it !in seen }.map { "${st.code}:${it.feedLabel}" } }
+            Log.info(
+                "feed", "ms" to System.currentTimeMillis() - now, "trains" to s.arrivals.size, "past" to s.arrivals.count { it.atMs < now },
+                "unknownTo" to s.arrivals.count { it.target == null }, "empty" to empty.joinToString(" ").ifEmpty { null },
+            )
+        }.onFailure { failure("feed.failed", now, it) }
     }
+}
+
+/** A fetch that was only cut short, because the screen closed or the job was stopped, is not a fault. */
+private fun failure(event: String, sinceMs: Long, error: Throwable) {
+    if (error !is kotlinx.coroutines.CancellationException) Log.warn(event, "ms" to System.currentTimeMillis() - sinceMs, error = error)
 }
 
 /**
@@ -116,7 +135,8 @@ class AlertsRepository(context: Context, @Volatile var source: FeedSource) {
             }
             state.value = snapshot
             snapshot
-        }
+        }.onSuccess { Log.info("alerts", "ms" to System.currentTimeMillis() - now, "count" to it.messages.size) }
+            .onFailure { failure("alerts.failed", now, it) }
     }
 }
 
@@ -183,8 +203,9 @@ class TimetableRepository(context: Context, @Volatile var source: BytesSource) {
                 if (!tmp.renameTo(file)) file.writeText(tmp.readText())
             }
             state.value = keep
+            Log.info("timetable", "ms" to System.currentTimeMillis() - nowMs, "bytes" to zip.size, "current" to fresh.current(nowMs), "kept" to (keep !== fresh))
             keep
-        }
+        }.onFailure { failure("timetable.failed", nowMs, it) }
     }
 
     private companion object {
@@ -203,6 +224,10 @@ data class Settings(
     val liveFavorite: Int = 0,
     /** Draw the app and widget in the phone's Material You colours rather than the line colours. */
     val matchPhone: Boolean = false,
+    /** Install new versions by itself, when the app is not in use. */
+    val autoUpdate: Boolean = true,
+    /** Send the app's log once a day, so faults can be found. */
+    val sendLog: Boolean = true,
 )
 
 private val Context.store by preferencesDataStore(name = "settings")
@@ -215,6 +240,8 @@ class SettingsStore(private val context: Context) {
         val liveUntil = longPreferencesKey("live_until")
         val liveFavorite = intPreferencesKey("live_favorite")
         val matchPhone = booleanPreferencesKey("match_phone")
+        val autoUpdate = booleanPreferencesKey("auto_update")
+        val sendLog = booleanPreferencesKey("send_log")
     }
 
     private fun Preferences.toSettings() = Settings(
@@ -224,6 +251,8 @@ class SettingsStore(private val context: Context) {
         liveUntilMs = this[Keys.liveUntil] ?: 0,
         liveFavorite = this[Keys.liveFavorite] ?: 0,
         matchPhone = this[Keys.matchPhone] ?: false,
+        autoUpdate = this[Keys.autoUpdate] ?: true,
+        sendLog = this[Keys.sendLog] ?: true,
     )
 
     val flow: Flow<Settings> = context.store.data.map { it.toSettings() }
@@ -239,6 +268,8 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.liveUntil] = next.liveUntilMs
             prefs[Keys.liveFavorite] = next.liveFavorite
             prefs[Keys.matchPhone] = next.matchPhone
+            prefs[Keys.autoUpdate] = next.autoUpdate
+            prefs[Keys.sendLog] = next.sendLog
         }
     }
 }
@@ -254,10 +285,17 @@ object Graph {
     lateinit var timetable: TimetableRepository
         private set
 
-    fun init(context: Context, source: FeedSource? = null, alertSource: FeedSource? = null, timetableSource: BytesSource? = null) {
+    /** Made on first use: a widget tap must not wait for it. */
+    val updates: Updater by lazy { Updater(app, client, home = updatesHome) }
+    val logUpload: LogUpload by lazy { LogUpload(app, client) }
+    private var updatesHome = BuildConfig.UPDATES_HOME
+    private lateinit var app: Context
+    private val client by lazy { HttpFeedSource.client() }
+
+    fun init(context: Context, source: FeedSource? = null, alertSource: FeedSource? = null, timetableSource: BytesSource? = null, updatesHome: String = BuildConfig.UPDATES_HOME) {
         if (::settings.isInitialized) return
-        val app = context.applicationContext
-        val client by lazy { HttpFeedSource.client() }
+        app = context.applicationContext
+        this.updatesHome = updatesHome
         settings = SettingsStore(app)
         feed = FeedRepository(app, source ?: HttpFeedSource(client))
         alerts = AlertsRepository(app, alertSource ?: HttpFeedSource(client, PathAlerts.URL))

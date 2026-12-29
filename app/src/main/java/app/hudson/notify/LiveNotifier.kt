@@ -15,6 +15,7 @@ import android.text.Spanned
 import android.text.style.TypefaceSpan
 import app.hudson.R
 import app.hudson.domain.LiveCard
+import app.hudson.log.Log
 import app.hudson.ui.MainActivity
 import app.hudson.work.LiveSession
 import kotlinx.coroutines.CoroutineScope
@@ -73,8 +74,8 @@ object LiveNotifier {
         if (nm.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return Result.BLOCKED
         // The promoted, metric-style card uses APIs that are new and strict about what they accept.
         // If the system rejects it, a plain ongoing card is far better than none at all.
-        val shown = runCatching { nm.notify(ID, build(context, card, rich = true)) }.isSuccess ||
-            runCatching { nm.notify(ID, build(context, card, rich = false)) }.isSuccess
+        val shown = runCatching { nm.notify(ID, build(context, card, rich = true)) }.onFailure { Log.warn("card.rich.refused", error = it) }.isSuccess ||
+            runCatching { nm.notify(ID, build(context, card, rich = false)) }.onFailure { Log.error("card.refused", error = it) }.isSuccess
         return when {
             !shown -> Result.FAILED
             canPromote(context) -> Result.SHOWN

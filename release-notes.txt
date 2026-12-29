@@ -1,0 +1,1 @@
+Updates itself, and keeps a log so faults get found

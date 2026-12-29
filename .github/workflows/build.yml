@@ -8,10 +8,11 @@ on:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  # A release must not be cut short by the next merge.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
-  contents: write   # lets the job push screenshots to the ci-screenshots branch
+  contents: write   # lets the jobs push screenshots to their branches and publish releases
 
 jobs:
   build:
@@ -143,3 +144,81 @@ jobs:
           name: test-report
           path: app/build/reports/tests
           if-no-files-found: ignore
+
+  # A build that cannot update itself would strand the phone, and no later build could put that
+  # right. So before anything is published, builds update themselves on an emulator, once with a
+  # person and once without, and the new build is opened over the one phones have now.
+  update-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: hudson-apk
+          path: new
+
+      - name: Build three versions that look for updates on this machine
+        env:
+          HUDSON_TEST_UPDATES: http://10.0.2.2:8099
+        run: |
+          mkdir -p apks
+          for code in 1001 1002 1003; do
+            HUDSON_TEST_VERSION=$code ./gradlew :app:assembleRelease
+            cp app/build/outputs/apk/release/*.apk "apks/$code.apk"
+          done
+          ./gradlew --stop
+
+      - name: The build phones have now
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download -p hudson.apk -D previous || echo "Nothing published yet."
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Update on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash .github/scripts/ota-test.sh
+
+      - name: Keep the pictures and the app's log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-test
+          path: out
+          if-no-files-found: ignore
+
+  # Offers a green build of main to phones, when its versionCode is higher than what they have.
+  release:
+    needs: update-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hudson-apk
+          path: new
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-release.sh new/hudson.apk
