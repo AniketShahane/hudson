@@ -32,6 +32,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.net.ConnectException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
 /** Where a raw feed comes from. Swapped for a fixed sample in tests. */
@@ -198,7 +200,11 @@ class TimetableRepository(context: Context, @Volatile var source: BytesSource) {
             state.value = keep
             Log.info("timetable", "ms" to System.currentTimeMillis() - nowMs, "bytes" to zip.size, "lastDay" to fresh.lastDay, "current" to fresh.current(nowMs), "kept" to (keep !== fresh))
             keep
-        }.onFailure { failure("timetable.failed", nowMs, it) }
+        }.onFailure {
+            // Without a signal PATH was never asked, so that try does not count.
+            if (it is UnknownHostException || it is ConnectException || it is kotlinx.coroutines.CancellationException) lastTryMs = 0
+            failure("timetable.failed", nowMs, it)
+        }
     }
 
     private companion object {

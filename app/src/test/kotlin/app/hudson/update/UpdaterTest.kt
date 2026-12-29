@@ -119,6 +119,20 @@ class UpdaterTest {
         assertTrue("a crash after leaving is not a crash while opening", StartGuard.mayOpen(context, 5))
     }
 
+    @Test fun aTimetableAskedForWithoutASignalIsAskedForAgain() = runBlocking {
+        var tries = 0
+        var error: Exception = java.net.UnknownHostException("no signal")
+        val repo = app.hudson.data.TimetableRepository(context) { tries++; throw error }
+        val now = System.currentTimeMillis()
+        assertTrue(repo.refresh(now).isFailure)
+        assertTrue(repo.refresh(now + 60_000).isFailure)
+        assertEquals(2, tries)
+        error = IOException("PATH timetable answered 503")
+        repo.refresh(now + 120_000)
+        repo.refresh(now + 180_000)
+        assertEquals("PATH itself is not pestered", 3, tries)
+    }
+
     @Test fun theLogIsSentOnceADayAndOnlyWhenAllowed() = runBlocking {
         fun upload(url: String = "https://log.example") = LogUpload(context, client, url) { "one\ntwo\n" }
         assertTrue(upload(url = "").send(allowed = true))

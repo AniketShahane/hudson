@@ -45,10 +45,11 @@ class Check(unittest.TestCase):
         self.assertIn("feed: IOException: PATH feed answered 503", out)
 
     def test_an_empty_platform_by_day(self):
-        out = self.run_on((27, [ev(i * 60_000, "feed", empty="HOB:ToNJ") for i in range(8)]))
-        self.assertIn("No live trains at HOB:ToNJ most of the day", out)
+        out = self.run_on((27, [ev(i * 60_000, "feed", empty="GRV:ToNJ") for i in range(8)]))
+        self.assertIn("No live trains at GRV:ToNJ most of the day", out)
+        self.assertNotIn("No live trains", self.run_on((27, [ev(i * 60_000, "feed", empty="HOB:ToNJ") for i in range(8)])))
         night = 12 * 3_600_000
-        self.assertNotIn("No live trains", self.run_on((27, [ev(night + i * 60_000, "feed", empty="HOB:ToNJ") for i in range(8)])))
+        self.assertNotIn("No live trains", self.run_on((27, [ev(night + i * 60_000, "feed", empty="GRV:ToNJ") for i in range(8)])))
 
     def test_only_newer_builds_when_asked(self):
         events = [ev(9000, "start", version=27), ev(8000, "widget.failed", "E", error="x"), ev(7000, "start", version=28)]

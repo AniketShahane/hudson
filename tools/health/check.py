@@ -11,6 +11,8 @@ import argparse, collections, datetime as dt, gzip, json, pathlib, re, zlib
 UTC = dt.timezone.utc
 FILE = re.compile(r"^(\d{8}T\d{6}Z)-(\d+)\.jsonl\.gz$")
 ORDER = {"high": 0, "medium": 1, "low": 2}
+# Trains from Hoboken to New Jersey run only late at night (core/Lines.kt).
+EXPECTED_EMPTY = {"HOB:ToNJ"}
 FETCHES = ("feed", "alerts", "timetable")
 
 
@@ -88,7 +90,7 @@ def faults(events):
     for e in events:
         if e["e"] == "feed" and 6 <= local(e["t"]).hour < 22:
             day += 1
-            for spot in str(e.get("empty") or "").split():
+            for spot in set(str(e.get("empty") or "").split()) - EXPECTED_EMPTY:
                 empty[spot].append(e["t"])
     for spot, times in empty.items():
         if len(times) >= 5 and len(times) * 2 > day:

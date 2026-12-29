@@ -53,11 +53,13 @@ trap 'kill $serving 2>/dev/null || true' EXIT
 adb install apks/1001.apk
 adb shell pm grant $app android.permission.POST_NOTIFICATIONS
 began="$(installed_at)"
+# The emulator says it has started before its network has.
+for _ in $(seq 1 30); do adb shell ping -c 1 -W 1 10.0.2.2 >/dev/null 2>&1 && break; sleep 2; done
 
 echo "---- 1. Asked for by a person, who has never let Hudson install anything"
 offer 1002
 adb shell am start -W -n $app/.ui.MainActivity
-sleep 12; picture 1-offered
+sleep 12; picture 1-offered; look; grep -oE 'text="[^"]+"' screen.xml | head -40 || true
 allowed=no; until=$((SECONDS + 200))
 while [ $SECONDS -lt $until ] && [ "$(version)" != 1002 ]; do
   sleep 2; look

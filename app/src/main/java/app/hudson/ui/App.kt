@@ -117,6 +117,7 @@ enum class Tab(val label: String, val icon: Int) {
 
 /** While the app is open: trains every half minute, alerts every few. Nothing here runs in the background. */
 private const val TRAINS_EVERY_MS = 30_000L
+private const val RETRY_EVERY_MS = 60_000L
 private const val ALERTS_EVERY_MS = 3 * 60_000L
 
 /**
@@ -144,8 +145,9 @@ fun HudsonRoot(askNotificationsOnStart: Boolean = false) {
         Graph.timetable.cached()
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             // PATH's timetable, for the planned trains after the live ones: weekly at most, see TimetableRepository.
-            launch { Graph.timetable.refresh() }
-            launch { Graph.updates.check() }
+            // Opened in a tunnel, both are asked for again until there is a signal.
+            launch { while (Graph.timetable.refresh().isFailure) delay(RETRY_EVERY_MS) }
+            launch { while (!Graph.updates.check()) delay(RETRY_EVERY_MS) }
             launch {
                 while (true) {
                     Graph.feed.refresh(maxAgeMs = 10_000)
