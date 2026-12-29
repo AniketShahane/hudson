@@ -102,6 +102,27 @@ class TimetableTest {
         assertEquals(listOf(0xFFD93A30L), t1.colors)
     }
 
+    /** The shape of PATH's file of 22 Dec 2026: the route's name as headsign, one colour overnight, closed stations marked. */
+    @Test fun headsignsColoursAndSkippedStationsAsPathWritesThem() {
+        val at = app.hudson.core.Geo::position
+        val overnight = listOf(Station.JOURNAL_SQUARE, Station.GROVE, Station.NEWPORT, Station.HOBOKEN, Station.CHRISTOPHER, Station.THIRTY_THIRD)
+        val real = PathTimetable.parse(
+            mapOf(
+                "stops.txt" to "stop_id,stop_name,stop_lat,stop_lon\n" + Station.entries.joinToString("\n") { "p${it.code},\"${it.title}\",  ${at(it).first}, ${at(it).second}" },
+                "routes.txt" to "route_id,route_color\nATW,FF9900\n",
+                "trips.txt" to "route_id,service_id,trip_id,trip_headsign\nATW,A,n,\"Journal Square - 33rd Street via Hoboken\"\nATW,A,j,\"Journal Square - 33rd Street via Hoboken\"\n",
+                "stop_times.txt" to "trip_id,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type\n" +
+                    overnight.mapIndexed { i, st -> "n,01:0$i:00,p${st.code},$i," + if (st == Station.CHRISTOPHER) "1,1" else "0,0" }.joinToString("\n") + "\n" +
+                    overnight.reversed().mapIndexed { i, st -> "j,02:0$i:00,p${st.code},$i,0,0" }.joinToString("\n"),
+                "calendar.txt" to GtfsFixture.files.getValue("calendar.txt").replace("WKDY", "A"),
+            ),
+            0,
+        )
+        assertEquals(listOf("33rd Street via Hoboken", "Journal Square via Hoboken"), real.patterns.map { it.headsign })
+        assertEquals(listOf(0xFF4D92FBL, 0xFFFF9900L), real.patterns.first().colors)
+        assertTrue("CHR" !in real.patterns.first().stops && "CHR" in real.patterns.last().stops)
+    }
+
     @Test fun departuresInTheFeedShapeWithDirectionFromTheTerminal() {
         val exp = tt.departures(Station.EXCHANGE_PLACE, tuesday, tuesday + 4 * 3_600_000L)
         assertEquals(listOf(GtfsFixture.at(2026, 11, 24, 8, 16), GtfsFixture.at(2026, 11, 24, 9, 4)), exp.map { it.atMs })
@@ -190,6 +211,149 @@ class TimetableTest {
     }
 }
 
+/** Which copy of the timetable to keep, and when to fetch another. */
+class TimetableUpkeepTest {
+    private val day = 24 * 3_600_000L
+    private val now = GtfsFixture.at(2026, 11, 24, 7, 0)
+    private val good = PathTimetable.parse(GtfsFixture.files, now).copy(source = PathTimetable.URL)
+
+    private fun running(from: Int, to: Int) =
+        PathTimetable.parse(GtfsFixture.files + ("calendar.txt" to GtfsFixture.files.getValue("calendar.txt").replace("20261101,20261130", "$from,$to")) - "calendar_dates.txt", now)
+
+    @Test fun aCopyFromAnOldAddressIsFetchedAgainAtOnce() {
+        // What phones hold after the update: fetched today, from the address PATH stopped updating.
+        assertTrue(PathTimetable.due(good.copy(source = ""), now + 60_000))
+        assertTrue(PathTimetable.due(PathTimetable.decode(PathTimetable.encode(good).replace(PathTimetable.URL, "https://old.example/x.zip")), now + 60_000))
+        assertTrue(PathTimetable.due(null, now))
+        assertTrue(!PathTimetable.due(good, now + day))
+        assertTrue(PathTimetable.due(good, now + 7 * day + 1))
+        // Within two days of running out, daily.
+        assertTrue(PathTimetable.due(good.copy(fetchedAtMs = now + 4 * day), now + 5 * day + 1))
+    }
+
+    @Test fun anExpiredOrFutureTimetableNeverReplacesAGoodOne() {
+        assertEquals(LocalDate.of(2026, 11, 30), PathTimetable.choose(good, running(20260801, 20261114), now).lastDay)
+        assertEquals(LocalDate.of(2026, 11, 30), PathTimetable.choose(good, running(20261201, 20270326), now).lastDay)
+        // The new one takes over on its first day, or at once when it already covers today.
+        val december = GtfsFixture.at(2026, 12, 1, 0, 30)
+        assertEquals(LocalDate.of(2027, 3, 26), PathTimetable.choose(good, running(20261201, 20270326), december).lastDay)
+        assertEquals(LocalDate.of(2027, 3, 26), PathTimetable.choose(good, running(20261122, 20270326), now).lastDay)
+        assertEquals(PathTimetable.URL, PathTimetable.choose(null, running(20260801, 20261114), now).source)
+    }
+}
+
+/** What PATH's feed really lists: two trains each way, two per destination at terminals. */
+class LiveGapsTest {
+    private val now = GtfsFixture.at(2026, 12, 27, 12, 12)
+
+    /** Every station and direction as recorded on Sunday 27 Dec 2026, 12:12: target:seconds:colour. */
+    private val sunday = """
+        NWK ToNY WTC:1066:D93A30 WTC:2266:D93A30
+        HAR ToNJ NWK:1087:D93A30 NWK:2243:D93A30
+        HAR ToNY WTC:42:D93A30 WTC:1213:D93A30
+        JSQ ToNJ NWK:422:D93A30 NWK:1578:D93A30
+        JSQ ToNY 33S:506:FF9900 WTC:697:D93A30 33S:1106:FF9900 WTC:1868:D93A30
+        GRV ToNJ NWK:122:D93A30 JSQ:419:FF9900
+        GRV ToNY 33S:108:FF9900 33S:708:FF9900
+        NEW ToNJ HOB:209:65C100 JSQ:209:FF9900 JSQ:771:FF9900
+        NEW ToNY 33S:378:FF9900
+        EXP ToNJ NWK:0:D93A30 HOB:69:65C100
+        EXP ToNY WTC:1132:D93A30 WTC:1217:65C100
+        HOB ToNY 33S:171:4D92FB WTC:711:65C100 33S:771:4D92FB WTC:1911:65C100
+        WTC ToNJ NWK:931:D93A30 HOB:991:65C100 NWK:2131:D93A30 HOB:2191:65C100
+        CHR ToNJ JSQ:296:FF9900 HOB:493:4D92FB
+        CHR ToNY 33S:139:4D92FB 33S:229:FF9900
+        09S ToNJ JSQ:256:FF9900 HOB:453:4D92FB
+        09S ToNY 33S:244:4D92FB 33S:334:FF9900
+        14S ToNJ JSQ:166:FF9900 HOB:363:4D92FB
+        14S ToNY 33S:314:4D92FB 33S:404:FF9900
+        23S ToNJ JSQ:61:FF9900 HOB:258:4D92FB
+        23S ToNY 33S:429:4D92FB 33S:519:FF9900
+        33S ToNJ HOB:216:4D92FB JSQ:516:FF9900 HOB:816:4D92FB JSQ:1116:FF9900
+    """.trimIndent().lines()
+
+    private fun feed(lines: List<String>): app.hudson.data.feed.FeedSnapshot {
+        val stamp = java.time.Instant.ofEpochMilli(now).atZone(GtfsFixture.zone).toOffsetDateTime()
+        val stations = lines.map { it.split(' ') }.groupBy { it[0] }.map { (code, rows) ->
+            val ways = rows.joinToString(",") { r ->
+                val trains = r.drop(2).joinToString(",") { t ->
+                    val (target, secs, color) = t.split(':')
+                    """{"target":"$target","secondsToArrival":"$secs","lineColor":"$color","headSign":"","lastUpdated":"$stamp"}"""
+                }
+                """{"label":"${r[1]}","messages":[$trains]}"""
+            }
+            """{"consideredStation":"$code","destinations":[$ways]}"""
+        }
+        return RidePathFeed.parse("""{"results":[${stations.joinToString(",")}]}""", now)
+    }
+
+    /** Every line both ways, every [everyMin] minutes all day. */
+    private fun timetable(everyMin: Int): app.hudson.data.feed.Timetable {
+        val patterns = ArrayList<app.hudson.data.feed.Timetable.Pattern>()
+        val trips = ArrayList<app.hudson.data.feed.Timetable.Trip>()
+        for (line in app.hudson.core.Line.entries) for (way in listOf(line.stations, line.stations.reversed())) {
+            patterns += app.hudson.data.feed.Timetable.Pattern(way.map { it.code }, way.last().title, listOf(line.color))
+            for (start in 0 until 24 * 60 step everyMin) trips += app.hudson.data.feed.Timetable.Trip("ALL", patterns.lastIndex, way.indices.map { start * 60 + it * 180 })
+        }
+        return app.hudson.data.feed.Timetable(
+            services = mapOf("ALL" to app.hudson.data.feed.Timetable.Service(days = 127, start = 20261222, end = 20270326)), patterns = patterns, trips = trips,
+        )
+    }
+
+    private fun board(code: String, dir: Direction?, targets: List<Station> = emptyList()) = Favorite.create(Station.of(code)!!, dir, targets, "x")
+
+    @Test fun everyRouteAndDirectionHasATimeWithinTheHalfHour() {
+        val snapshot = feed(sunday)
+        val tt = timetable(20)
+        var liveMissing = 0
+        for (line in app.hudson.core.Line.entries) for (way in listOf(line.stations, line.stations.reversed())) for (st in way.dropLast(1)) {
+            val dir = if (way.last().side == app.hudson.core.Side.NY) Direction.TO_NY else Direction.TO_NJ
+            val fav = Favorite.create(st, dir, listOf(way.last()), "x")
+            val live = Boards.select(fav, snapshot.arrivals, now).filter { it.colors == listOf(line.color) }
+            val planned = Lookahead.scheduled(fav, tt, snapshot, now).filter { it.colors == listOf(line.color) }
+            if (live.isEmpty()) liveMissing++
+            val soonest = (live + planned).minOfOrNull { it.atMs }
+            assertTrue(soonest != null && soonest <= now + 35 * 60_000L, "${line.code} at ${st.code} to ${way.last().code}: nothing soon")
+        }
+        // The feed alone leaves routes blank: Grove St and Newport to WTC, on this Sunday.
+        assertTrue(liveMissing >= 2, "$liveMissing")
+    }
+
+    @Test fun aRouteWithACloseThirdTrainIsNotHiddenBehindAnotherRoutesFarOne() {
+        // Journal Square, live: 33rd St to 18 min, WTC to 31 min. The 33rd St trains in between are planned.
+        val planned = Lookahead.scheduled(board("JSQ", Direction.TO_NY), timetable(10), feed(sunday), now)
+        val between = planned.filter { it.atMs < now + 1868_000L }
+        assertTrue(between.isNotEmpty() && between.all { it.label == "33rd St" }, "$between")
+        assertTrue(between.all { it.atMs > now + 1106_000L })
+    }
+
+    @Test fun oneFarOffTrainDoesNotBlankTheStation() {
+        // 14th St as recorded: the overnight train via Hoboken listed 42 minutes out.
+        val snapshot = feed(listOf("14S ToNJ HOB:180:4D92FB JSQ:265:FF9900 JSQ:2512:4D92FB,FF9900"))
+        val planned = Lookahead.scheduled(board("14S", Direction.TO_NJ), timetable(10), snapshot, now)
+        assertTrue(planned.any { it.label == "Hoboken" && it.atMs < now + 20 * 60_000L })
+        assertTrue(planned.any { it.label == "Journal Sq" && it.atMs < now + 20 * 60_000L })
+    }
+
+    @Test fun oneDirectionDoesNotHideTheOther() {
+        // Exchange Place, both ways: New Jersey is known to 1 min, New York to 20.
+        val planned = Lookahead.scheduled(board("EXP", null), timetable(10), feed(sunday), now)
+        assertTrue(planned.any { it.label == "Newark" && it.atMs < now + 12 * 60_000L })
+    }
+
+    @Test fun trainsOfTwoLinesLeavingTogetherAreBothListed() {
+        val both = Boards.select(board("CHR", Direction.TO_NY), feed(listOf("CHR ToNY 33S:120:4D92FB 33S:121:FF9900 33S:122:FF9900")).arrivals, now)
+        assertEquals(2, both.size)
+    }
+
+    @Test fun anAnswerWithoutStationsIsRefused() {
+        assertFailsWith<IllegalArgumentException> { RidePathFeed.parse("{}", now) }
+        assertFailsWith<IllegalArgumentException> { RidePathFeed.parse("""{"results":[]}""", now) }
+        // A quiet night still lists its stations.
+        assertTrue(RidePathFeed.parse("""{"results":[{"consideredStation":"NWK","destinations":[]}]}""", now).arrivals.isEmpty())
+    }
+}
+
 class LookaheadTest {
     private val tt = PathTimetable.parse(GtfsFixture.files, 0)
     private val now = GtfsFixture.at(2026, 11, 24, 7, 55)
@@ -197,13 +361,12 @@ class LookaheadTest {
 
     @Test fun picksUpAfterTheLastLiveTrainAndSkipsTheOneAlreadyLive() {
         // The 8:13 is live, a minute late: it is not listed again as planned.
-        val live = Boards.select(grove, listOf(arrival(GtfsFixture.at(2026, 11, 24, 8, 14))), now)
-        val planned = Lookahead.scheduled(grove, tt, live, liveFresh = true, nowMs = now)
+        val planned = Lookahead.scheduled(grove, tt, live(arrival(GtfsFixture.at(2026, 11, 24, 8, 14))), nowMs = now)
         // So the next planned train is tomorrow's: the list reaches into the next morning.
         assertEquals(listOf(GtfsFixture.at(2026, 11, 25, 8, 13)), planned.map { it.atMs })
 
         // With no live word at all, the timetable starts from now.
-        val alone = Lookahead.scheduled(grove, tt, emptyList(), liveFresh = false, nowMs = now, horizonMs = 3_600_000L)
+        val alone = Lookahead.scheduled(grove, tt, null, nowMs = now, horizonMs = 3_600_000L)
         assertEquals(listOf(GtfsFixture.at(2026, 11, 24, 8, 13)), alone.map { it.atMs })
         assertEquals("WTC", alone.single().label)
     }
@@ -211,18 +374,19 @@ class LookaheadTest {
     @Test fun aPlannedTrainInsideTheLiveWindowIsNotShown() {
         val jsq = Favorite.create(Station.JOURNAL_SQUARE, Direction.TO_NY, emptyList(), "j")
         // A live train at 8:30 means the feed could see 8:10; it is not listed, so it is not coming as planned.
-        val live = Boards.select(jsq, listOf(arrival(GtfsFixture.at(2026, 11, 24, 8, 30), Station.JOURNAL_SQUARE)), now)
-        val planned = Lookahead.scheduled(jsq, tt, live, liveFresh = true, nowMs = now)
+        val planned = Lookahead.scheduled(jsq, tt, live(arrival(GtfsFixture.at(2026, 11, 24, 8, 30), Station.JOURNAL_SQUARE)), nowMs = now)
         assertEquals(listOf(GtfsFixture.at(2026, 11, 25, 0, 30), GtfsFixture.at(2026, 11, 25, 8, 10)), planned.map { it.atMs })
     }
 
     @Test fun hourHeadingsAndTomorrow() {
         val jsq = Favorite.create(Station.JOURNAL_SQUARE, Direction.TO_NY, emptyList(), "j")
-        val planned = Lookahead.scheduled(jsq, tt, emptyList(), liveFresh = false, nowMs = now)
+        val planned = Lookahead.scheduled(jsq, tt, null, nowMs = now)
         val rows = Lookahead.rows(planned, now, GtfsFixture.zone)
         assertEquals(listOf("8 AM", "TOMORROW · 12 AM", "TOMORROW · 8 AM"), rows.filterIsInstance<LaterRow.Hour>().map { it.label })
         assertEquals(6, rows.size)
     }
+
+    private fun live(vararg arrivals: app.hudson.data.feed.Arrival) = app.hudson.data.feed.FeedSnapshot(arrivals.toList(), now)
 
     private fun arrival(atMs: Long, station: Station = Station.GROVE) = app.hudson.data.feed.Arrival(
         station = station, direction = Direction.TO_NY, target = Station.WTC, headsign = "World Trade Center", atMs = atMs, colors = listOf(0xFFD93A30L),
