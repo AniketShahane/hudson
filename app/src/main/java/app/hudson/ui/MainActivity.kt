@@ -13,7 +13,9 @@ import app.hudson.data.Graph
 import app.hudson.log.Log
 import app.hudson.update.RescueActivity
 import app.hudson.update.StartGuard
+import app.hudson.update.UpdateState
 import app.hudson.work.Scheduler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -57,6 +59,10 @@ class MainActivity : ComponentActivity() {
         onScreen = false
         StartGuard.left(this)
         Log.info("close")
+        if (isChangingConfigurations || Graph.updates.flow.value !is UpdateState.Available) return
+        val app = applicationContext
+        // Not this screen's own scope, which may be gone before the job is booked.
+        CoroutineScope(Dispatchers.Default).launch { if (Graph.settings.current().autoUpdate) Scheduler.upkeepSoon(app, delayMinutes = 15) }
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -112,10 +112,13 @@ object Scheduler {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(UPKEEP, ExistingPeriodicWorkPolicy.KEEP, request)
     }
 
-    /** The app crashed since it last ran: its log goes now rather than tonight. */
-    fun upkeepSoon(context: Context) {
-        val request = OneTimeWorkRequestBuilder<UpkeepWorker>().setConstraints(network).build()
-        WorkManager.getInstance(context).enqueueUniqueWork("$UPKEEP-soon", ExistingWorkPolicy.KEEP, request)
+    /**
+     * Not at the next half day but in [delayMinutes]: the app crashed since it last ran, so its log goes
+     * now; or it was just left with an update waiting, which goes in once it is clear nobody is coming back.
+     */
+    fun upkeepSoon(context: Context, delayMinutes: Long = 0) {
+        val request = OneTimeWorkRequestBuilder<UpkeepWorker>().setInitialDelay(delayMinutes, TimeUnit.MINUTES).setConstraints(network).build()
+        WorkManager.getInstance(context).enqueueUniqueWork("$UPKEEP-soon", ExistingWorkPolicy.REPLACE, request)
     }
 
     fun stopAll(context: Context) {

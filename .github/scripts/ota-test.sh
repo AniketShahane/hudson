@@ -76,13 +76,14 @@ done
 picture 3-updated
 
 echo "---- 2. By itself, in the background"
-adb shell am start -W -n $app/.ui.MainActivity; sleep 8
+adb shell input keyevent HOME
 offer 1003
-sleep 5; [ "$(version)" = 1002 ] || fail "The app replaced itself while it was on screen."
+adb shell am start -W -n $app/.ui.MainActivity
+sleep 12; [ "$(version)" = 1002 ] || fail "The app replaced itself while it was on screen."
 adb shell input keyevent HOME; sleep 4
 for _ in $(seq 1 15); do
   [ "$(version)" = 1003 ] && break
-  # The job is due in an hour; run what the app has scheduled now.
+  # The job is due in a quarter of an hour; run what the app has scheduled now.
   adb shell dumpsys jobscheduler $app | grep -oE "JOB [^ ]*/[0-9]+" | grep -oE "[0-9]+$" | sort -un | while read -r id; do
     adb shell cmd jobscheduler run -f -n androidx.work.systemjobscheduler $app "$id" </dev/null || adb shell cmd jobscheduler run -f $app "$id" </dev/null || true
   done || true
