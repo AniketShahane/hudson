@@ -102,6 +102,27 @@ class TimetableTest {
         assertEquals(listOf(0xFFD93A30L), t1.colors)
     }
 
+    /** The shape of PATH's file of 22 Dec 2026: the route's name as headsign, one colour overnight, closed stations marked. */
+    @Test fun headsignsColoursAndSkippedStationsAsPathWritesThem() {
+        val at = app.hudson.core.Geo::position
+        val overnight = listOf(Station.JOURNAL_SQUARE, Station.GROVE, Station.NEWPORT, Station.HOBOKEN, Station.CHRISTOPHER, Station.THIRTY_THIRD)
+        val real = PathTimetable.parse(
+            mapOf(
+                "stops.txt" to "stop_id,stop_name,stop_lat,stop_lon\n" + Station.entries.joinToString("\n") { "p${it.code},\"${it.title}\",  ${at(it).first}, ${at(it).second}" },
+                "routes.txt" to "route_id,route_color\nATW,FF9900\n",
+                "trips.txt" to "route_id,service_id,trip_id,trip_headsign\nATW,A,n,\"Journal Square - 33rd Street via Hoboken\"\nATW,A,j,\"Journal Square - 33rd Street via Hoboken\"\n",
+                "stop_times.txt" to "trip_id,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type\n" +
+                    overnight.mapIndexed { i, st -> "n,01:0$i:00,p${st.code},$i," + if (st == Station.CHRISTOPHER) "1,1" else "0,0" }.joinToString("\n") + "\n" +
+                    overnight.reversed().mapIndexed { i, st -> "j,02:0$i:00,p${st.code},$i,0,0" }.joinToString("\n"),
+                "calendar.txt" to GtfsFixture.files.getValue("calendar.txt").replace("WKDY", "A"),
+            ),
+            0,
+        )
+        assertEquals(listOf("33rd Street via Hoboken", "Journal Square via Hoboken"), real.patterns.map { it.headsign })
+        assertEquals(listOf(0xFF4D92FBL, 0xFFFF9900L), real.patterns.first().colors)
+        assertTrue("CHR" !in real.patterns.first().stops && "CHR" in real.patterns.last().stops)
+    }
+
     @Test fun departuresInTheFeedShapeWithDirectionFromTheTerminal() {
         val exp = tt.departures(Station.EXCHANGE_PLACE, tuesday, tuesday + 4 * 3_600_000L)
         assertEquals(listOf(GtfsFixture.at(2026, 11, 24, 8, 16), GtfsFixture.at(2026, 11, 24, 9, 4)), exp.map { it.atMs })

@@ -365,13 +365,13 @@ object PathTimetable {
         }
 
         // Each trip's calls at the 13 stations, in order.
-        data class Call(val seq: Int, val station: Station?, val secs: Int?)
+        data class Call(val seq: Int, val station: Station?, val secs: Int?, val stops: Boolean)
         val callsByTrip = HashMap<String, MutableList<Call>>()
         for (row in timeRows) {
             val trip = row["trip_id"].orEmpty()
             val secs = seconds(row["departure_time"]?.takeIf { it.isNotBlank() } ?: row["arrival_time"])
             callsByTrip.getOrPut(trip) { ArrayList() }
-                .add(Call(row["stop_sequence"]?.toIntOrNull() ?: 0, matcher.station(row["stop_id"].orEmpty()), secs))
+                .add(Call(row["stop_sequence"]?.toIntOrNull() ?: 0, matcher.station(row["stop_id"].orEmpty()), secs, stops = row["pickup_type"] != "1" || row["drop_off_type"] != "1"))
         }
 
         val frequencies = csv(files["frequencies.txt"]).groupBy { it["trip_id"].orEmpty() }
@@ -385,16 +385,20 @@ object PathTimetable {
             val terminal = calls.lastOrNull()?.station ?: continue
             val kept = ArrayList<Pair<Station, Int>>()
             for (c in calls) {
-                if (c.station == null || c.secs == null) continue
+                // Listed with nobody getting on or off: the train runs through a station that is closed or skipped.
+                if (c.station == null || c.secs == null || !c.stops) continue
                 // Two platform rows for one station in a row: keep the later, the time it leaves.
                 if (kept.lastOrNull()?.first == c.station) kept[kept.size - 1] = c.station to c.secs else kept += c.station to c.secs
             }
             if (kept.size < 2 || kept.last().first != terminal) continue
             val stations = kept.map { it.first }
-            val colors = routeColors[row["route_id"]].orEmpty().ifEmpty {
+            // The overnight train, Journal Square to 33rd Street by way of Hoboken: the live feed gives it both lines' colours.
+            val viaHoboken = Station.HOBOKEN in stations.drop(1).dropLast(1)
+            val colors = if (viaHoboken) listOf(Line.HOB_33.color, Line.JSQ_33.color) else routeColors[row["route_id"]].orEmpty().ifEmpty {
                 Line.entries.firstOrNull { line -> line.stations.containsAll(stations) }?.let { listOf(it.color) }.orEmpty()
             }
-            val headsign = row["trip_headsign"].orEmpty().ifBlank { terminal.title }
+            // Not trip_headsign: PATH puts the route's name there, the same both ways ("Newark - World Trade Center").
+            val headsign = if (viaHoboken) "${terminal.title} via Hoboken" else terminal.title
             val pattern = Timetable.Pattern(stations.map { it.code }, headsign, colors)
             val index = patternIndex.getOrPut(pattern) { patterns.add(pattern); patterns.size - 1 }
             val service = row["service_id"].orEmpty()

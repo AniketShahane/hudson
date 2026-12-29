@@ -75,9 +75,9 @@ object Lookahead {
     /**
      * How far ahead the feed can be trusted to list every train of [planned]'s kind (same station,
      * direction, destination and line), or null when it lists none that way. It is not a full list:
-     * it gives the next two trains in each direction, or at a terminal the next two to each
-     * destination, and now and then an extra (14th St has shown the overnight train 40 minutes out).
-     * So its silence only means something up to the second train.
+     * it gives the next two trains in each direction, or at a terminal the next two or three to
+     * each destination, and now and then an extra (14th St has shown the overnight train 40 minutes
+     * out). So its silence only means something up to the second train, or the last of this kind.
      */
     fun seenUntil(live: List<Arrival>, planned: Arrival): Long? {
         val way = live.filter { it.station == planned.station && it.direction == planned.direction }
@@ -88,7 +88,7 @@ object Lookahead {
         val own = way.filter { it.target == planned.target && (it.colors == planned.colors || it.colors.isEmpty() || planned.colors.isEmpty()) }
         val terminal = planned.station in Network.terminals
         return when {
-            own.size >= 2 -> if (terminal) own[1].atMs else maxOf(second, own[1].atMs)
+            own.size >= 2 -> if (terminal) own.last().atMs else maxOf(second, own.last().atMs)
             terminal && own.size == 1 -> maxOf(second, own[0].atMs)
             else -> second
         }

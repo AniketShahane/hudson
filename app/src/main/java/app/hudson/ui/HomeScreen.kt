@@ -135,7 +135,7 @@ import kotlinx.coroutines.launch
 
 private const val APP_REFRESH_MS = 30_000L
 
-/** The live trains a board lists at most: the feed gives up to three each way, or two to each destination, so this is all of them. */
+/** The live trains a board lists at most: the feed gives up to three each way, or to each destination, so this is all of them. */
 private const val LIVE_MOST = 8
 
 /** Planned trains shown before you scroll, and how many more each time the list nears its end. */

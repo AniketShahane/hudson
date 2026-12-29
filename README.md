@@ -7,7 +7,7 @@ affiliated with or endorsed by the Port Authority of New York and New Jersey.
 - **Stations**: all 13 stations as a list (next train each way) or on a live line map; optional
   "stations near you", which lists every station that could be the closest given how sure the
   phone is of its position, and says plainly when location is off, refused or unavailable.
-- **Later trains**: under the live trains (the feed lists only the next two each way), the list carries on from PATH's published timetable,
+- **Later trains**: under the live trains (the feed lists only the next two or three each way), the list carries on from PATH's published timetable,
   marked *Scheduled* and drawn more quietly (outlined line bar, lighter time), under hour headings
   that stay pinned while you scroll; more appear as you scroll, into tomorrow morning. On a
   station's board they sit behind *Later trains*. A planned train the live feed should already
