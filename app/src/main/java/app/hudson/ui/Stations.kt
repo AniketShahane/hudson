@@ -471,9 +471,8 @@ private const val LIVE_SHOWN = 4
 @Composable
 private fun LaterTrains(station: Station, direction: Direction, live: List<Departure>, feed: FeedSnapshot?, timetable: Timetable?, now: Long) {
     val s = SwissTheme.colors
-    val fresh = feed != null && now - feed.fetchedAtMs <= Boards.STALE_AFTER_MS
     val planned = remember(station, direction, timetable, feed, now / 60_000) {
-        Lookahead.scheduled(Favorite("browse", station.code, direction.feedLabel), timetable, live, fresh, now)
+        Lookahead.scheduled(Favorite("browse", station.code, direction.feedLabel), timetable, feed, now)
     }
     var count by rememberSaveable(station, direction) { mutableIntStateOf(0) }
     val moreLive = live.drop(LIVE_SHOWN)

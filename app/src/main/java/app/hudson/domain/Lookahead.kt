@@ -1,5 +1,10 @@
 package app.hudson.domain
 
+import app.hudson.core.Direction
+import app.hudson.core.Network
+import app.hudson.core.Station
+import app.hudson.data.feed.Arrival
+import app.hudson.data.feed.FeedSnapshot
 import app.hudson.data.feed.Timetable
 import java.time.Instant
 import java.time.ZoneId
@@ -28,8 +33,8 @@ enum class TimetableState {
 }
 
 /**
- * The trains after the live ones, from PATH's published timetable. The live feed only reaches a
- * quarter of an hour or so ahead; past that the list carries on from the timetable, more quietly,
+ * The trains after the live ones, from PATH's published timetable. The live feed only lists
+ * the next couple of trains; past those the list carries on from the timetable, more quietly,
  * so it is always clear which times are PATH's live word and which are only planned.
  */
 object Lookahead {
@@ -50,19 +55,49 @@ object Lookahead {
     }
 
     /**
-     * The planned trains [favorite] wants, after its [live] ones. When the live list is fresh, a
-     * planned train inside its window is left out: the feed lists every train it can see, so one it
-     * does not show is not coming as planned, and showing it would only mislead. When the feed is
-     * stale or missing, the timetable is all there is and starts from now.
+     * The planned trains [favorite] wants, beyond what the live [feed] can see. A planned train the
+     * feed should be showing but is not ([seenUntil]) is not coming as planned, so it is left out,
+     * and so is one already listed live. When the feed is stale or missing, the timetable is all
+     * there is and starts from now.
      */
-    fun scheduled(
-        favorite: Favorite, timetable: Timetable?, live: List<Departure>, liveFresh: Boolean, nowMs: Long, horizonMs: Long = HORIZON_MS,
-    ): List<Departure> {
+    fun scheduled(favorite: Favorite, timetable: Timetable?, feed: FeedSnapshot?, nowMs: Long, horizonMs: Long = HORIZON_MS): List<Departure> {
         if (timetable == null) return emptyList()
-        val from = if (liveFresh && live.isNotEmpty()) live.maxOf { it.atMs } + 1 else nowMs
-        val planned = Boards.select(favorite, timetable.departures(favorite.station, from, nowMs + horizonMs, estimate = !timetable.current(nowMs)), nowMs)
-        return planned.filter { p -> live.none { l -> l.label == p.label && l.colors == p.colors && Math.abs(l.atMs - p.atMs) <= SAME_TRAIN_MS } }
+        val fresh = feed != null && nowMs - feed.fetchedAtMs <= Boards.STALE_AFTER_MS
+        val live = if (!fresh) emptyList() else feed.arrivals.filter { it.station == favorite.station && it.atMs >= nowMs - Boards.GRACE_MS }
+        val seen = HashMap<Triple<Direction, Station?, List<Long>>, Long?>()
+        val planned = timetable.departures(favorite.station, nowMs, nowMs + horizonMs, estimate = !timetable.current(nowMs)).filter { p ->
+            val until = seen.getOrPut(Triple(p.direction, p.target, p.colors)) { seenUntil(live, p) }
+            (until == null || p.atMs > until) && live.none { sameTrain(it, p) }
+        }
+        return Boards.select(favorite, planned, nowMs)
     }
+
+    /**
+     * How far ahead the feed can be trusted to list every train of [planned]'s kind (same station,
+     * direction, destination and line), or null when it lists none that way. It is not a full list:
+     * it gives the next two trains in each direction, or at a terminal the next two to each
+     * destination, and now and then an extra (14th St has shown the overnight train 40 minutes out).
+     * So its silence only means something up to the second train.
+     */
+    fun seenUntil(live: List<Arrival>, planned: Arrival): Long? {
+        val way = live.filter { it.station == planned.station && it.direction == planned.direction }
+            .sortedBy { it.atMs }
+            .distinctBy { "${it.target}@${it.atMs / 20_000}@${it.colors}" }
+        if (way.isEmpty()) return null
+        val second = way[minOf(1, way.lastIndex)].atMs
+        val own = way.filter { it.target == planned.target && (it.colors == planned.colors || it.colors.isEmpty() || planned.colors.isEmpty()) }
+        val terminal = planned.station in Network.terminals
+        return when {
+            own.size >= 2 -> if (terminal) own[1].atMs else maxOf(second, own[1].atMs)
+            terminal && own.size == 1 -> maxOf(second, own[0].atMs)
+            else -> second
+        }
+    }
+
+    /** Whether a [planned] train is the [live] one, running a little off time. Overnight trains carry two lines' colours live but may have one in the timetable. */
+    private fun sameTrain(live: Arrival, planned: Arrival): Boolean =
+        live.direction == planned.direction && live.target == planned.target && Math.abs(live.atMs - planned.atMs) <= SAME_TRAIN_MS &&
+            (live.colors.isEmpty() || planned.colors.isEmpty() || live.colors.any { it in planned.colors })
 
     /** The planned trains under hour headings. Past midnight the heading says so: "TOMORROW · 6 AM". */
     fun rows(planned: List<Departure>, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): List<LaterRow> {

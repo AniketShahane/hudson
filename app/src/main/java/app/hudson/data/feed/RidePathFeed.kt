@@ -56,10 +56,12 @@ object RidePathFeed {
     /**
      * Turns the feed into arrivals. A message's countdown is relative to its own [lastUpdated]
      * stamp, so the arrival is that stamp plus the countdown; [fetchedAtMs] stands in when the
-     * stamp is missing or unreadable.
+     * stamp is missing or unreadable. Throws when [body] is not the feed or names no PATH station.
      */
     fun parse(body: String, fetchedAtMs: Long): FeedSnapshot {
         val root = json.decodeFromString(Root.serializer(), body)
+        // PATH lists every station even when it has no trains; an answer without any is a fault, not a quiet night.
+        require(root.results.any { Station.of(it.consideredStation) != null }) { "The PATH feed lists no stations" }
         val arrivals = buildList {
             for (s in root.results) {
                 val station = Station.of(s.consideredStation) ?: continue

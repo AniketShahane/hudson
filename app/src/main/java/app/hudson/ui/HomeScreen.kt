@@ -135,6 +135,9 @@ import kotlinx.coroutines.launch
 
 private const val APP_REFRESH_MS = 30_000L
 
+/** The live trains a board lists at most: the feed gives up to three each way, or two to each destination, so this is all of them. */
+private const val LIVE_MOST = 8
+
 /** Planned trains shown before you scroll, and how many more each time the list nears its end. */
 private const val PLANNED_FIRST = 3
 private const val PLANNED_STEP = 8
@@ -151,7 +154,7 @@ internal fun Home(
     val s = SwissTheme.colors
     val favorites = settings.favorites.ifEmpty { Favorite.defaults }
     val selected = Math.floorMod(settings.appFavorite, favorites.size)
-    val board = Boards.build(favorites[selected], feed, now)
+    val board = Boards.build(favorites[selected], feed, now, LIVE_MOST)
     val tracking = settings.liveUntilMs > now
     var why by rememberSaveable { mutableStateOf(false) }
 
@@ -172,9 +175,8 @@ internal fun Home(
         }
         Column(Modifier.animateContentSize(Motion.resize)) { LiveNote(liveResult, tracking, why) }
         // Live trains first, then PATH's timetable, revealed a few at a time as you scroll.
-        val liveFresh = board.state == BoardState.OK || board.state == BoardState.EMPTY
         val planned = remember(favorites[selected], timetable, feed, now / 60_000) {
-            Lookahead.scheduled(favorites[selected], timetable, board.departures, liveFresh, now)
+            Lookahead.scheduled(favorites[selected], timetable, feed, now)
         }
         var plannedShown by remember(selected, timetable) { mutableIntStateOf(PLANNED_FIRST) }
         val list = rememberLazyListState()
@@ -208,13 +210,13 @@ internal fun Home(
                     },
                     label = "station",
                 ) { shown ->
-                    val shownBoard = if (shown == selected) board else Boards.build(favorites[shown.coerceIn(favorites.indices)], feed, now)
+                    val shownBoard = if (shown == selected) board else Boards.build(favorites[shown.coerceIn(favorites.indices)], feed, now, LIVE_MOST)
                     Column(Modifier.animateContentSize(Motion.resize)) {
                         Hero(shownBoard, now, height = 250)
                         Spacer(Modifier.height(20.dp))
                         if (shownBoard.later.isNotEmpty()) {
                             Text("THEN", style = Type.label, color = s.muted, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
-                            shownBoard.later.take(4).forEachIndexed { i, d ->
+                            shownBoard.later.forEachIndexed { i, d ->
                                 if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(s.rule))
                                 TrainRow(d, now)
                             }
