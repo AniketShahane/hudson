@@ -53,6 +53,10 @@ trap 'kill $serving 2>/dev/null || true' EXIT
 adb install apks/1001.apk
 adb shell pm grant $app android.permission.POST_NOTIFICATIONS
 began="$(installed_at)"
+# The emulator draws on the processor, and its own launcher then "isn't responding" in a dialog that
+# covers everything. Android still writes each one down; Hudson's own are counted at the end.
+adb shell settings put global hide_error_dialogs 1
+adb shell am force-stop com.google.android.apps.nexuslauncher || true
 # The emulator says it has started before its network has.
 for _ in $(seq 1 30); do adb shell ping -c 1 -W 1 10.0.2.2 >/dev/null 2>&1 && break; sleep 2; done
 
@@ -63,8 +67,7 @@ sleep 12; picture 1-offered; look; grep -oE 'text="[^"]+"' screen.xml | head -40
 allowed=no; until=$((SECONDS + 200))
 while [ $SECONDS -lt $until ] && [ "$(version)" != 1002 ]; do
   sleep 2; look
-  if tap "Wait"; then :
-  elif [ "$allowed" = no ] && tap "Allow from this source"; then allowed=yes; sleep 3; picture 2-allowed; adb shell input keyevent BACK
+  if [ "$allowed" = no ] && tap "Allow from this source"; then allowed=yes; sleep 3; picture 2-allowed; adb shell input keyevent BACK
   elif tap "UPDATE|TRY AGAIN|Update|Install"; then sleep 4
   fi
 done
@@ -106,4 +109,5 @@ adb shell am start -W -n $app/.ui.MainActivity; sleep 25
 [ "$(crashes)" = 0 ] || fail "The new build crashes when it opens."
 adb shell pidof $app >/dev/null || fail "The new build does not stay open."
 picture 4-new-build
+echo "Hudson not responding, by Android's count: $(adb shell dumpsys dropbox --print data_app_anr | grep -c "Process: $app" || true)"
 echo "Updates work."
