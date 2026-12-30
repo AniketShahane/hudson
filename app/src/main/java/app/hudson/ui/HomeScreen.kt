@@ -60,6 +60,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -97,9 +99,11 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -576,14 +580,10 @@ internal fun SettingsScreen(
         }
 
         InfoLabel("LOCK SCREEN TRACKING", "How long a train stays on your lock screen after you tap Track. You can stop it sooner.")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(15, 30, 45, 60).forEach { m ->
-                StationBlock(title = "$m MIN", subtitle = "", selected = settings.liveMinutes == m, onClick = { onMinutes(m) }, modifier = Modifier.weight(1f))
-            }
-        }
-        if (Build.VERSION.SDK_INT >= 36 && !LiveNotifier.canPromote(context)) {
-            Spacer(Modifier.height(10.dp))
-            Group {
+        Group {
+            ChoiceRow("Stop tracking after", listOf(15, 30, 45, 60), settings.liveMinutes, { "$it min" }, onMinutes)
+            if (Build.VERSION.SDK_INT >= 36 && !LiveNotifier.canPromote(context)) {
+                Hairline()
                 SettingRow("Allow on the lock screen", "Off for now: tracking stays in notifications") { LiveNotifier.openPromotionSettings(context) }
             }
         }
@@ -664,6 +664,40 @@ private fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
                 uncheckedThumbColor = s.muted, uncheckedTrackColor = s.block, uncheckedBorderColor = s.muted,
             ),
         )
+    }
+}
+
+/** One setting with a few possible values: the row shows the current one, and a tap drops down the rest. */
+@Composable
+private fun <T> ChoiceRow(title: String, options: List<T>, chosen: T, label: (T) -> String, onChoose: (T) -> Unit) {
+    val s = SwissTheme.colors
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.DropdownList, onClickLabel = "Change") { open = true }.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = Type.bodyBold.copy(fontSize = 16.sp), color = s.ink, modifier = Modifier.weight(1f))
+        // The menu hangs from the value, not from the whole row, so it opens where the eye already is.
+        Box(Modifier.padding(start = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label(chosen), style = Type.body, color = s.muted)
+                Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = s.muted, modifier = Modifier.padding(start = 10.dp).size(18.dp).rotate(90f))
+            }
+            DropdownMenu(
+                expanded = open, onDismissRequest = { open = false }, offset = DpOffset(0.dp, 8.dp), modifier = Modifier.widthIn(min = 160.dp),
+                shape = RoundedCornerShape(16.dp), containerColor = s.block, tonalElevation = 0.dp, border = BorderStroke(1.dp, s.rule),
+            ) {
+                options.forEach { option ->
+                    val on = option == chosen
+                    DropdownMenuItem(
+                        text = { Text(label(option), style = if (on) Type.bodyBold else Type.body, color = s.ink) },
+                        trailingIcon = if (on) ({ Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = s.ink, modifier = Modifier.size(18.dp)) }) else null,
+                        onClick = { open = false; onChoose(option) },
+                        modifier = Modifier.semantics { selected = on },
+                    )
+                }
+            }
+        }
     }
 }
 

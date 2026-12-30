@@ -1,1 +1,1 @@
-Updates itself, and keeps a log so faults get found
+Choose how long to track a train from a simple menu in Settings

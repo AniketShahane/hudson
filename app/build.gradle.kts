@@ -44,8 +44,8 @@ android {
         targetSdk = 36
         // Raise both for every release: a push to main with a new versionCode is published to phones.
         // The environment overrides are for the update test on an emulator (.github/scripts/ota-test.sh).
-        versionCode = System.getenv("HUDSON_TEST_VERSION")?.toInt() ?: 27
-        versionName = "2.4.0"
+        versionCode = System.getenv("HUDSON_TEST_VERSION")?.toInt() ?: 28
+        versionName = "2.4.1"
         val updatesHome = System.getenv("HUDSON_TEST_UPDATES") ?: "https://github.com/AniketShahane/hudson/releases"
         buildConfigField("String", "UPDATES_HOME", "\"$updatesHome\"")
         buildConfigField("long", "UPDATE_CHECK_MS", if (System.getenv("HUDSON_TEST_UPDATES") == null) "3600000L" else "0L")
